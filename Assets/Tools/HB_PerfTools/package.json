@@ -1,0 +1,26 @@
+{
+  "name": "com.hb.perftools",
+  "version": "0.1.0",
+  "displayName": "HB_PerfTools",
+  "description": "Always-on performance black box for development and QA builds: 60 s frame ring, automatic hitch capture with screenshot, Perf.Mark / scopes exported to Android ATrace, Perf.SaveNow, 1 s summary journal with crash recovery. Enabled by the HB_PERF define only.",
+  "unity": "6000.3",
+  "dependencies": {},
+  "keywords": [
+    "performance",
+    "profiling",
+    "hitch",
+    "qa",
+    "android"
+  ],
+  "samples": [
+    {
+      "displayName": "Perf Cheat",
+      "description": "HB_Cheat item \"Perf/Save Now\" that calls Perf.SaveNow(memo). Needs HB_Cheat (HB_CHEAT). Saves only when HB_PERF is also on.",
+      "path": "Samples~/PerfCheat"
+    }
+  ],
+  "author": {
+    "name": "HoBeenH",
+    "email": "whdmstlsk@gmail.com"
+  }
+}

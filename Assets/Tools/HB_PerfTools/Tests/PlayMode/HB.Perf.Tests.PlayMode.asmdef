@@ -1,0 +1,23 @@
+{
+    "name": "HB.Perf.Tests.PlayMode",
+    "rootNamespace": "HB.Perf.Tests",
+    "references": [
+        "HB.Perf.Api",
+        "HB.Perf.Runtime",
+        "UnityEngine.TestRunner"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "HB_PERF"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

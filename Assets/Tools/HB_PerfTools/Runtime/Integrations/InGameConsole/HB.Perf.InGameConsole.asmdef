@@ -1,0 +1,27 @@
+{
+    "name": "HB.Perf.InGameConsole",
+    "rootNamespace": "HB.Perf.Integration",
+    "references": [
+        "HB.Perf.Api",
+        "HB.Perf.Runtime",
+        "HB.InGameConsole"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "HB_PERF",
+        "HB_PERF_HAS_HLOG"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.hb.ingameconsole",
+            "expression": "1.0.0",
+            "define": "HB_PERF_HAS_HLOG"
+        }
+    ],
+    "noEngineReferences": false
+}

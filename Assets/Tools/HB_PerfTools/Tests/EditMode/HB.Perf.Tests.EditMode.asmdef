@@ -1,0 +1,27 @@
+{
+    "name": "HB.Perf.Tests.EditMode",
+    "rootNamespace": "HB.Perf.Tests",
+    "references": [
+        "HB.Perf.Api",
+        "HB.Perf.Runtime",
+        "HB.Perf.Editor",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "HB_PERF"
+    ],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
