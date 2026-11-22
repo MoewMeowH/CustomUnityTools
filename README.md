@@ -21,7 +21,7 @@ AI 에 익숙해지고 익숙해지는 김에 평소 필요하다 느꼈던 툴�
 | [HB_TestFrameworkHelper](Assets/Tools/HB_TestFrameworkHelper/README.md) | `com.hb.testframeworkhelper` | 1.0.0 | 인스펙터 슬롯 · 에셋 건강 검사 QA 헬퍼와 테스트 작성 도우미 |
 | [HB_ScreenRecorder](Assets/Tools/HB_ScreenRecorder/README.md) | `com.hb.screenrecorder` | 1.0.0 | GameView 녹화 · 스크린샷과 진단 데이터 덤프 |
 | [HB_FrameInspector](Assets/Tools/HB_FrameInspector/README.md) | `com.hb.frameinspector` | 1.0.0 | 오버드로우 · 프레임 시간 · 패스별 GPU · 렌더 그래프 리포트, 전후 비교 · 회귀 검사, AI용 내보내기 |
-| [HB_PerfTools](Assets/Tools/HB_PerfTools/README.md) | `com.hb.perftools` | 0.1.0 | 실기기 · QA 빌드용 성능 블랙박스 — 60초 링 · 히치 자동 저장 · ATrace 마커 · 비정상 종료 표시 (1단계) |
+| [HB_PerfTools](Assets/Tools/HB_PerfTools/README.md) | `com.hb.perftools` | 0.2.0 | 실기기 · QA 빌드용 성능 블랙박스 — 60초 링 · 히치 자동 저장 · ATrace 마커 · 비정상 종료 표시 · 뷰어 · adb 가져오기 · HTML / report.md (1~2단계) |
 
 도구 이름을 누르면 상세 문서로 갑니다. 도구마다 할 수 있는 일은 [도구별 기능](#도구별-기능)에 있습니다.
 
@@ -114,7 +114,8 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_PerfTools
 - `HB_PERF` 심볼 하나로 켜는 성능 블랙박스입니다. Development · QA 릴리즈 빌드 모두에서 동작하고, 꺼지면 `Perf.*` 호출까지 컴파일에서 빠집니다.
 - 최근 60초를 전 해상도로 메모리에 두고 1초 요약을 파일에 흘려 씁니다. 히치가 나면 앞 5초 · 뒤 3초 프레임과 작은 스크린샷을 자동 저장합니다.
 - `Perf.Mark` · `BeginScope/EndScope`(아무 스레드)는 Android에서 NDK ATrace로도 나가 Perfetto 타임라인에 보입니다. `Perf.SaveNow(메모)`로 지금 60초를 저장합니다 (HB_Cheat 샘플 제공).
-- 강제 종료 · 크래시 뒤 다음 실행에서 "비정상 종료"를 표시합니다. 에디터 뷰어 · HTML · report.md(2단계)와 메모리 인구 조사 · Android 기기 신호(3단계)는 아직입니다.
+- 강제 종료 · 크래시 뒤 다음 실행에서 "비정상 종료"를 표시합니다.
+- 에디터 뷰어(`Tools > HB > Perf Tools > Viewer`)로 타임라인 · 히치 상세 · 이벤트를 보고, Android 기기 세션은 adb로 가져옵니다. 세션을 단독 HTML 한 장 · AI용 report.md로 내보냅니다. 메모리 인구 조사 · Android 기기 신호(3단계)는 아직입니다.
 
 ---
 

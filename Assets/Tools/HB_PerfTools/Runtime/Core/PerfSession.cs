@@ -32,7 +32,7 @@ namespace HB.Perf
 #endif
     internal static class PerfSession
     {
-        public const string PackageVersion = "0.1.0";
+        public const string PackageVersion = "0.2.0";
         public const int StopJoinTimeoutMs = 1000;
 
         private static PerfSessionRuntime s_Current;

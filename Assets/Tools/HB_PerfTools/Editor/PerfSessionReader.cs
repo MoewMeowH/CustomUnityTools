@@ -23,6 +23,8 @@ namespace HB.Perf.Editor
         public int hitchN, carriedOverEvents;
         public float flushLagMs;
         public bool paused;
+        /// <summary>이 1초의 누락 {종류: 수} (JsonUtility가 못 읽는 키 가변 객체라 따로 읽음)</summary>
+        [NonSerialized] public PerfCount[] dropped = PerfJsonScan.NoCounts;
     }
 
     [Serializable]
@@ -72,6 +74,8 @@ namespace HB.Perf.Editor
         public double requestedAtMs, coveredSec, startMs, endMs;
         public int frameCount;
         public PerfOpenScopeRecord[] openScopes;
+        /// <summary>그 시점까지의 누락 {종류: 수}</summary>
+        [NonSerialized] public PerfCount[] gaps = PerfJsonScan.NoCounts;
     }
 
     [Serializable]
@@ -82,14 +86,42 @@ namespace HB.Perf.Editor
     }
 
     [Serializable]
+    internal sealed class PerfDeviceRecord
+    {
+        public string model, os, graphicsApi, graphicsDevice, graphicsVersion, processor;
+        public int apiLevel, systemMemoryMB, processorCount, screenWidth, screenHeight;
+        public bool uvStartsAtTop;
+    }
+
+    [Serializable]
+    internal sealed class PerfCounterDefRecord
+    {
+        public string id, category, name, unit;
+        public bool valid;
+    }
+
+    [Serializable]
+    internal sealed class PerfFeaturesRecord
+    {
+        public string androidTrace, screenshot, thermal, memorySignals, census;
+        public bool asyncGpuReadback;
+    }
+
+    [Serializable]
     internal sealed class PerfHeaderRecord
     {
         public int schemaVersion;
         public string packageVersion, sessionId, startedAtUtc, endedAtUtc, unityVersion, appId, appVersion, platform, counterAttribution;
-        public bool isEditor, developmentBuild, cleanExit, storageLimitHit;
+        public bool isEditor, developmentBuild, cleanExit, storageLimitHit, journalLimitHit;
         public long frames, hitches;
+        public double pausedMs;
         public int ringCapacity, hitchChunkCapacity;
         public PerfPreviousSessionRecord previousSession;
+        public PerfDeviceRecord device;
+        public PerfCounterDefRecord[] counters;
+        public PerfFeaturesRecord features;
+        /// <summary>정상 종료 때 쓴 누락 합계 {종류: 수}</summary>
+        [NonSerialized] public PerfCount[] dropTotals = PerfJsonScan.NoCounts;
     }
 
     [Serializable]
@@ -101,7 +133,40 @@ namespace HB.Perf.Editor
     }
 #pragma warning restore 0649
 
-    /// <summary>세션 폴더 하나를 읽은 결과 (1단계: 저널 · 파일 목록. 히치 · 수동 저장 상세는 <see cref="PerfSessionReader.ReadSnapshot"/>).</summary>
+    /// <summary>히치 청크 · 수동 저장 파일 하나의 첫 줄 메타 (목록용 — 프레임은 고를 때 <see cref="PerfSessionReader.ReadSnapshot"/>).</summary>
+    internal sealed class PerfSnapshotEntry
+    {
+        public string Path;
+        /// <summary>첫 줄을 읽지 못하면 null</summary>
+        public PerfSnapshotMetaRecord Meta;
+    }
+
+    /// <summary>일시정지 구간 (RawMs). Open이면 재개 기록 없이 끝나 End는 마지막으로 알 수 있는 시각.</summary>
+    internal readonly struct PerfPauseInterval
+    {
+        public readonly double Start, End;
+        public readonly bool Open;
+
+        public PerfPauseInterval(double start, double end, bool open)
+        {
+            Start = start;
+            End = end;
+            Open = open;
+        }
+    }
+
+    /// <summary>같은 groupId의 히치 청크들과 그 스크린샷.</summary>
+    internal sealed class PerfHitchGroup
+    {
+        public int GroupId;
+        public readonly List<PerfSnapshotEntry> Chunks = new List<PerfSnapshotEntry>();
+        /// <summary>hitches/&lt;groupId&gt;.rgb, 없으면 null</summary>
+        public string ScreenshotPath;
+        public double StartMs => Chunks.Count > 0 && Chunks[0].Meta != null ? Chunks[0].Meta.startMs : 0;
+        public double EndMs => Chunks.Count > 0 && Chunks[Chunks.Count - 1].Meta != null ? Chunks[Chunks.Count - 1].Meta.endMs : 0;
+    }
+
+    /// <summary>세션 폴더 하나를 읽은 결과: 저널 · 파일 목록 · 히치 인덱스. 히치 · 수동 저장 프레임은 <see cref="PerfSessionReader.ReadSnapshot"/>.</summary>
     internal sealed class PerfSessionData
     {
         public string Directory;
@@ -114,14 +179,139 @@ namespace HB.Perf.Editor
         public readonly List<string> HitchFiles = new List<string>();
         public readonly List<string> ScreenshotFiles = new List<string>();
         public readonly List<string> ManualFiles = new List<string>();
+        public readonly List<PerfHitchGroup> HitchGroups = new List<PerfHitchGroup>();
+        public readonly List<PerfSnapshotEntry> ManualSaves = new List<PerfSnapshotEntry>();
         /// <summary>읽다 버린 줄 · 빠진 파일 (경고 배너용)</summary>
         public readonly List<string> Warnings = new List<string>();
+
+        private List<PerfEventRecord> m_EventsByTime;
 
         /// <summary>abnormal_exit.json · session.lock 존재 · cleanExit: false 중 하나면 비정상 종료.</summary>
         public bool IsAbnormalExit => AbnormalExit != null || LockPresent || Header == null || !Header.cleanExit;
 
         /// <summary>abnormal_exit.json의 종류 (backgroundEnd · foregroundAbnormal), 없으면 null</summary>
         public string AbnormalKind => AbnormalExit?.kind;
+
+        public string Name => System.IO.Path.GetFileName(Directory);
+
+        /// <summary>이벤트를 raw(같은 RawMs 축) 순으로 — 같은 시각이면 seq 순. 처음 부를 때 한 번 정렬한다.</summary>
+        public List<PerfEventRecord> EventsByTime
+        {
+            get
+            {
+                if (m_EventsByTime != null) return m_EventsByTime;
+                m_EventsByTime = new List<PerfEventRecord>(Events);
+                m_EventsByTime.Sort((a, b) => a.raw != b.raw ? a.raw.CompareTo(b.raw) : a.seq.CompareTo(b.seq));
+                return m_EventsByTime;
+            }
+        }
+
+        /// <summary>raw가 [startMs, endMs] 안인 이벤트의 <see cref="EventsByTime"/> 범위 [from, to).</summary>
+        public void EventRange(double startMs, double endMs, out int from, out int to)
+        {
+            var list = EventsByTime;
+            from = LowerBound(list, startMs);
+            to = from;
+            while (to < list.Count && list[to].raw <= endMs) to++;
+        }
+
+        /// <summary>
+        /// 구간과 겹치는 1초 요약들의 누락 합계 (writer_lag 등). 스냅샷 파일에는 이벤트가 없고 events.ndjson을 시간으로 맞춰 보이므로,
+        /// 이 값이 있으면 그 구간 이벤트가 빠졌을 수 있다.
+        /// </summary>
+        public Dictionary<string, long> DroppedInRange(double startMs, double endMs)
+        {
+            var result = new Dictionary<string, long>();
+            foreach (var s in Summaries)
+            {
+                // 요약 한 줄은 endRaw에서 닫힌 약 1초 — 앞 1초를 겹침 판단에 쓴다
+                if (s.endRaw < startMs || s.endRaw - 1000.0 > endMs) continue;
+                foreach (var c in s.dropped)
+                {
+                    result.TryGetValue(c.Kind, out long n);
+                    result[c.Kind] = n + c.Count;
+                }
+            }
+            return result;
+        }
+
+        /// <summary>세션 누락 합계: 정상 종료면 header dropTotals, 아니면 1초 요약의 합.</summary>
+        public Dictionary<string, long> DropTotals()
+        {
+            var result = new Dictionary<string, long>();
+            if (Header != null && Header.cleanExit)
+            {
+                foreach (var c in Header.dropTotals) result[c.Kind] = c.Count;
+                return result;
+            }
+            foreach (var s in Summaries)
+            {
+                foreach (var c in s.dropped)
+                {
+                    result.TryGetValue(c.Kind, out long n);
+                    result[c.Kind] = n + c.Count;
+                }
+            }
+            return result;
+        }
+
+        /// <summary>파일에서 알 수 있는 마지막 시각 (RawMs) — 마지막 1초 요약 · 이벤트 중 늦은 것.</summary>
+        public double LastKnownRawMs
+        {
+            get
+            {
+                double last = Summaries.Count > 0 ? Summaries[Summaries.Count - 1].endRaw : 0;
+                var events = EventsByTime;
+                if (events.Count > 0) last = Math.Max(last, events[events.Count - 1].raw);
+                return last;
+            }
+        }
+
+        /// <summary>
+        /// 일시정지 구간 [start, end] (RawMs) — pause · resume 이벤트로 만든다. 런타임은 일시정지에 들어갈 때 paused 요약 한 줄만 쓰고
+        /// 정지 중에는 요약을 쓰지 않으므로 요약 줄로는 구간을 알 수 없다. 재개가 없으면(그대로 끝남) 끝은 마지막으로 알 수 있는 시각, Open = true.
+        /// </summary>
+        public List<PerfPauseInterval> PauseIntervals()
+        {
+            var list = new List<PerfPauseInterval>();
+            double start = double.NaN;
+            foreach (var e in EventsByTime)
+            {
+                if (e.kind == "pause")
+                {
+                    if (double.IsNaN(start)) start = e.raw;
+                }
+                else if (e.kind == "resume" && !double.IsNaN(start))
+                {
+                    list.Add(new PerfPauseInterval(start, e.raw, false));
+                    start = double.NaN;
+                }
+            }
+            if (!double.IsNaN(start)) list.Add(new PerfPauseInterval(start, Math.Max(start, LastKnownRawMs), true));
+            return list;
+        }
+
+        /// <summary>헤더의 카운터 열림 여부. 헤더 · 그 카운터가 없으면 null (모름).</summary>
+        public bool? CounterValid(PerfCounter counter)
+        {
+            if (Header?.counters == null) return null;
+            string id = counter.ToString();
+            foreach (var c in Header.counters)
+                if (c.id == id) return c.valid;
+            return null;
+        }
+
+        private static int LowerBound(List<PerfEventRecord> list, double raw)
+        {
+            int lo = 0, hi = list.Count;
+            while (lo < hi)
+            {
+                int mid = (lo + hi) >> 1;
+                if (list[mid].raw < raw) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo;
+        }
     }
 
     internal sealed class PerfSnapshotData
@@ -144,9 +334,10 @@ namespace HB.Perf.Editor
             string headerPath = Path.Combine(sessionDir, SessionSchema.HeaderFile);
             if (File.Exists(headerPath))
             {
-                data.HeaderJson = File.ReadAllText(headerPath, Encoding.UTF8);
+                data.HeaderJson = ReadAllTextShared(headerPath, data.Warnings);
                 data.Header = TryParse<PerfHeaderRecord>(data.HeaderJson);
                 if (data.Header == null) data.Warnings.Add("header.json을 읽을 수 없음");
+                else data.Header.dropTotals = PerfJsonScan.ReadCounts(data.HeaderJson, "dropTotals");
             }
             else
             {
@@ -155,15 +346,84 @@ namespace HB.Perf.Editor
 
             data.LockPresent = File.Exists(Path.Combine(sessionDir, SessionSchema.LockFile));
             string abnormalPath = Path.Combine(sessionDir, SessionSchema.AbnormalExitFile);
-            if (File.Exists(abnormalPath)) data.AbnormalExit = TryParse<PerfAbnormalExitRecord>(File.ReadAllText(abnormalPath, Encoding.UTF8));
+            if (File.Exists(abnormalPath)) data.AbnormalExit = TryParse<PerfAbnormalExitRecord>(ReadAllTextShared(abnormalPath, data.Warnings));
 
-            ReadNdjson(Path.Combine(sessionDir, SessionSchema.SummaryFile), data.Summaries, data.Warnings, r => r.t, "s");
+            ReadNdjson(Path.Combine(sessionDir, SessionSchema.SummaryFile), data.Summaries, data.Warnings, r => r.t, "s",
+                (r, line) => r.dropped = PerfJsonScan.ReadCounts(line, "dropped"));
             ReadNdjson(Path.Combine(sessionDir, SessionSchema.EventsFile), data.Events, data.Warnings, r => r.raw, "ms");
 
             ListFiles(Path.Combine(sessionDir, SessionSchema.HitchFolder), "*.ndjson", data.HitchFiles);
             ListFiles(Path.Combine(sessionDir, SessionSchema.HitchFolder), "*" + SessionSchema.ScreenshotExtension, data.ScreenshotFiles);
             ListFiles(Path.Combine(sessionDir, SessionSchema.ManualFolder), "*.ndjson", data.ManualFiles);
+            BuildIndex(data);
             return data;
+        }
+
+        /// <summary>히치 · 수동 저장 파일의 첫 줄 메타만 읽어 목록을 만든다 (프레임은 고를 때 읽음).</summary>
+        private static void BuildIndex(PerfSessionData data)
+        {
+            var groups = new Dictionary<int, PerfHitchGroup>();
+            foreach (string path in data.HitchFiles)
+            {
+                var entry = new PerfSnapshotEntry { Path = path, Meta = ReadSnapshotMeta(path, data.Warnings) };
+                int groupId = entry.Meta != null ? entry.Meta.groupId : GroupIdFromName(path);
+                if (!groups.TryGetValue(groupId, out var group))
+                {
+                    group = new PerfHitchGroup { GroupId = groupId };
+                    groups.Add(groupId, group);
+                    data.HitchGroups.Add(group);
+                }
+                group.Chunks.Add(entry);
+            }
+            foreach (var group in data.HitchGroups)
+                group.Chunks.Sort((a, b) => (a.Meta?.chunkIndex ?? 0).CompareTo(b.Meta?.chunkIndex ?? 0));
+            data.HitchGroups.Sort((a, b) => a.GroupId.CompareTo(b.GroupId));
+
+            foreach (string rgb in data.ScreenshotFiles)
+            {
+                int groupId = GroupIdFromName(rgb);
+                if (groups.TryGetValue(groupId, out var group)) group.ScreenshotPath = rgb;
+            }
+
+            foreach (string path in data.ManualFiles)
+                data.ManualSaves.Add(new PerfSnapshotEntry { Path = path, Meta = ReadSnapshotMeta(path, data.Warnings) });
+        }
+
+        /// <summary>"0003_01.ndjson" · "0003.rgb" → 3. 숫자가 아니면 -1.</summary>
+        private static int GroupIdFromName(string path)
+        {
+            string name = Path.GetFileNameWithoutExtension(path);
+            int cut = name.IndexOf('_');
+            if (cut >= 0) name = name.Substring(0, cut);
+            return int.TryParse(name, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int id) ? id : -1;
+        }
+
+        /// <summary>스냅샷 파일의 첫 줄(메타)만 읽는다. 읽지 못하면 null과 경고.</summary>
+        public static PerfSnapshotMetaRecord ReadSnapshotMeta(string path, List<string> warnings)
+        {
+            string line;
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var reader = new StreamReader(fs, Encoding.UTF8))
+                    line = reader.ReadLine();
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                warnings.Add($"{Path.GetFileName(path)}: 읽을 수 없음 ({e.GetType().Name})");
+                return null;
+            }
+            var meta = ParseMeta(line);
+            if (meta == null) warnings.Add($"{Path.GetFileName(path)}: 첫 줄 메타를 읽을 수 없음");
+            return meta;
+        }
+
+        private static PerfSnapshotMetaRecord ParseMeta(string line)
+        {
+            var meta = TryParse<PerfSnapshotMetaRecord>(line);
+            if (meta == null || !meta.meta) return null;
+            meta.gaps = PerfJsonScan.ReadCounts(line, "gaps");
+            return meta;
         }
 
         /// <summary>히치 청크 · 수동 저장 파일: 첫 줄 메타, 다음 줄부터 프레임.</summary>
@@ -176,8 +436,8 @@ namespace HB.Perf.Editor
                 if (first)
                 {
                     first = false;
-                    data.Meta = TryParse<PerfSnapshotMetaRecord>(line);
-                    if (data.Meta == null || !data.Meta.meta) data.Warnings.Add($"{Path.GetFileName(path)}: 첫 줄 메타를 읽을 수 없음");
+                    data.Meta = ParseMeta(line);
+                    if (data.Meta == null) data.Warnings.Add($"{Path.GetFileName(path)}: 첫 줄 메타를 읽을 수 없음");
                     return true;
                 }
                 var frame = TryParse<PerfFrameRecord>(line);
@@ -189,7 +449,8 @@ namespace HB.Perf.Editor
         }
 
         /// <summary>줄마다 T로 읽어 list에 더한다. timeOf는 손상 줄 앞뒤 시각 표시용.</summary>
-        public static void ReadNdjson<T>(string path, List<T> list, List<string> warnings, Func<T, double> timeOf, string timeUnit) where T : class
+        public static void ReadNdjson<T>(string path, List<T> list, List<string> warnings, Func<T, double> timeOf, string timeUnit,
+            Action<T, string> onParsed = null) where T : class
         {
             if (!File.Exists(path))
             {
@@ -208,6 +469,7 @@ namespace HB.Perf.Editor
                     warnings.Add($"{Path.GetFileName(path)}: {badLine}번째 줄 손상 — 버림 (앞 {Format(badBefore)}{timeUnit} ~ 뒤 {Format(timeOf(record))}{timeUnit})");
                     badLine = -1;
                 }
+                onParsed?.Invoke(record, line);
                 list.Add(record);
                 return true;
             }, (lineNo, isLast) =>
@@ -218,6 +480,22 @@ namespace HB.Perf.Editor
                 badBefore = list.Count > 0 ? timeOf(list[list.Count - 1]) : double.NaN;
             });
             if (badLine >= 0) warnings.Add($"{Path.GetFileName(path)}: {badLine}번째 줄 손상 — 버림 (앞 {Format(badBefore)}{timeUnit} 이후)");
+        }
+
+        /// <summary>녹화 중인 세션은 쓰기 스레드가 파일을 바꿔 넣을 수 있다 — 읽지 못하면 null과 경고 (뷰어가 예외로 멈추지 않게).</summary>
+        private static string ReadAllTextShared(string path, List<string> warnings)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var reader = new StreamReader(fs, Encoding.UTF8))
+                    return reader.ReadToEnd();
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                warnings.Add($"{Path.GetFileName(path)}: 읽을 수 없음 ({e.GetType().Name})");
+                return null;
+            }
         }
 
         private static string Format(double v) => double.IsNaN(v) ? "?" : v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
@@ -233,7 +511,17 @@ namespace HB.Perf.Editor
                 return;
             }
 
-            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            FileStream fs;
+            try
+            {
+                fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                warnings.Add($"{Path.GetFileName(path)}: 읽을 수 없음 ({e.GetType().Name})");
+                return;
+            }
+            using (fs)
             using (var reader = new StreamReader(fs, Encoding.UTF8))
             {
                 string line = reader.ReadLine();
