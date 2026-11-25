@@ -901,7 +901,7 @@ namespace InGameConsoleSystem.Editor
         }
 
         private const float LogRowHeight = 22f;
-        private GUIStyle logRowStyle;
+        [System.NonSerialized] private GUIStyle logRowStyle;
 
         // EditorStyles는 OnGUI 안에서만 쓸 수 있어 처음 그릴 때 만든다 (행마다 new GUIStyle 하지 않도록)
         private GUIStyle LogRowStyle => logRowStyle ??= new GUIStyle(EditorStyles.label)
