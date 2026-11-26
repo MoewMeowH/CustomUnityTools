@@ -78,14 +78,16 @@ namespace InGameConsoleSystem.Editor
 
         // Search & Channel Filter
         private string searchQuery = string.Empty;
-        private readonly HashSet<string> subscribedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> disabledTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 체크 해제한(숨긴) 채널만 기억한다 → 새로 생긴 채널은 기본으로 보인다. 태그 없는 로그는 UntaggedTag로 다룬다
+        private readonly HashSet<string> hiddenTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private const string UntaggedTag = "[Untagged]";
+        // EditorPrefs는 PC의 모든 프로젝트가 같이 쓴다 → 프로젝트마다 키를 나눈다
+        private static string PrefsHiddenTagsKey => $"HLog_HiddenChannels_{PlayerSettings.productGUID}";
 
         // GUI State
         private Vector2 logScroll;
         private Vector2 detailScroll;
         private Vector2 watchScroll;
-        private Vector2 tagBarScroll;
         private readonly List<string> tagBarTags = new List<string>();
         private bool isTagBarDirty = true;
         private bool tagBarHasUntagged;
@@ -248,6 +250,7 @@ namespace InGameConsoleSystem.Editor
             if (imported > 0)
                 Debug.Log($"[HLog] Imported {imported} Condition Trigger(s) saved before triggers became per-project. Review them in HLog Console > Watch > Condition Triggers.");
             isSymbolStateDirty = true;
+            LoadHiddenTags();
 
             HLogCore.OnLogAdded += OnLogAdded;
             HLogCore.OnLogsCleared += OnLogsCleared;
@@ -398,21 +401,8 @@ namespace InGameConsoleSystem.Editor
                 if (entry.LogType == LogType.Warning && !showWarning) continue;
                 if ((entry.LogType == LogType.Error || entry.LogType == LogType.Exception || entry.LogType == LogType.Assert) && !showError) continue;
 
-                // 2. Tag Filter (Multi-Channel Subscription)
-                if (!string.IsNullOrEmpty(entry.Tag) && disabledTags.Contains(entry.Tag)) continue;
-                if (subscribedTags.Count > 0)
-                {
-                    if (string.IsNullOrEmpty(entry.Tag))
-                    {
-                        if (!subscribedTags.Contains("[Untagged]"))
-                            continue;
-                    }
-                    else
-                    {
-                        if (!subscribedTags.Contains(entry.Tag))
-                            continue;
-                    }
-                }
+                // 2. Channel Filter (숨긴 채널 제외)
+                if (hiddenTags.Count > 0 && hiddenTags.Contains(string.IsNullOrEmpty(entry.Tag) ? UntaggedTag : entry.Tag)) continue;
 
                 // 3. Search Query Filter
                 if (!string.IsNullOrEmpty(term))
@@ -670,26 +660,7 @@ namespace InGameConsoleSystem.Editor
 
             GUILayout.Space(8);
 
-            // Channel / Tag Quick Filter Bar (Multi-Channel Subscription)
-            int subCount = subscribedTags.Count;
-            string channelHeader = subCount > 0 ? $"Channels ({subCount}):" : "Channels:";
-            EditorGUILayout.LabelField(channelHeader, EditorStyles.miniLabel, GUILayout.Width(subCount > 0 ? 82 : 58));
-
-            tagBarScroll = EditorGUILayout.BeginScrollView(tagBarScroll, GUIStyle.none, GUIStyle.none, GUILayout.Height(18));
-            EditorGUILayout.BeginHorizontal();
-
-            bool isAllSelected = subscribedTags.Count == 0;
-            GUI.color = isAllSelected ? new Color(0.45f, 0.85f, 1f) : Color.white;
-            if (GUILayout.Button("All", EditorStyles.toolbarButton, GUILayout.Width(35)))
-            {
-                if (subscribedTags.Count > 0)
-                {
-                    subscribedTags.Clear();
-                    isDirty = true;
-                }
-            }
-            GUI.color = Color.white;
-
+            // Channel Filter (드롭다운: 검색 · All/None · 체크 목록 · Only)
             // 태그 목록은 태그가 바뀔 때만 다시 만든다 (OnGUI마다 코어 목록을 복사하지 않도록)
             bool hasUntaggedLogs = HLogCore.HasUntaggedLogs;
             if (isTagBarDirty || hasUntaggedLogs != tagBarHasUntagged)
@@ -698,91 +669,84 @@ namespace InGameConsoleSystem.Editor
                 tagBarHasUntagged = hasUntaggedLogs;
                 tagBarTags.Clear();
                 tagBarTags.AddRange(HLogCore.KnownTags);
-                if (hasUntaggedLogs && !tagBarTags.Contains("[Untagged]"))
+                if (hasUntaggedLogs && !tagBarTags.Contains(UntaggedTag))
                 {
-                    tagBarTags.Add("[Untagged]");
+                    tagBarTags.Add(UntaggedTag);
                 }
             }
 
-            foreach (var tag in tagBarTags)
+            int visibleTagCount = 0;
+            for (int i = 0; i < tagBarTags.Count; i++)
             {
-                bool isSubscribed = subscribedTags.Contains(tag);
-                bool isDisabled = disabledTags.Contains(tag);
-
-                string label;
-                if (isDisabled)
-                {
-                    label = $"[Off] {tag}";
-                    GUI.color = new Color(0.55f, 0.55f, 0.55f);
-                }
-                else if (isSubscribed)
-                {
-                    label = $"✓ {tag}";
-                    GUI.color = new Color(0.35f, 0.95f, 0.6f);
-                }
-                else
-                {
-                    label = tag;
-                    GUI.color = isAllSelected ? Color.white : new Color(0.7f, 0.75f, 0.85f);
-                }
-
-                if (GUILayout.Button(label, EditorStyles.toolbarButton))
-                {
-                    if (Event.current.button == 0)
-                    {
-                        if (isSubscribed)
-                        {
-                            subscribedTags.Remove(tag);
-                        }
-                        else
-                        {
-                            subscribedTags.Add(tag);
-                        }
-                        isDirty = true;
-                    }
-                }
-
-                if (Event.current.type == EventType.ContextClick && GUILayoutUtility.GetLastRect().Contains(Event.current.mousePosition))
-                {
-                    var menu = new GenericMenu();
-                    menu.AddItem(new GUIContent($"Only '{tag}'"), false, () =>
-                    {
-                        subscribedTags.Clear();
-                        subscribedTags.Add(tag);
-                        isDirty = true;
-                    });
-                    menu.AddItem(new GUIContent("Subscribe All"), false, () =>
-                    {
-                        subscribedTags.Clear();
-                        isDirty = true;
-                    });
-                    menu.AddSeparator("");
-                    menu.AddItem(new GUIContent($"Toggle Mute '{tag}'"), isDisabled, () =>
-                    {
-                        if (isDisabled) disabledTags.Remove(tag);
-                        else disabledTags.Add(tag);
-                        isDirty = true;
-                    });
-                    menu.ShowAsContext();
-                    Event.current.Use();
-                }
-
-                GUI.color = Color.white;
+                if (!hiddenTags.Contains(tagBarTags[i])) visibleTagCount++;
             }
-
-            EditorGUILayout.EndHorizontal();
-            EditorGUILayout.EndScrollView();
-
-            var tagScrollRect = GUILayoutUtility.GetLastRect();
-            if (Event.current.type == EventType.ScrollWheel && tagScrollRect.Contains(Event.current.mousePosition))
+            bool isChannelFiltered = visibleTagCount < tagBarTags.Count;
+            string channelLabel = isChannelFiltered ? $"Channels ({visibleTagCount}/{tagBarTags.Count})" : "Channels: All";
+            GUI.color = isChannelFiltered ? new Color(0.35f, 0.95f, 0.6f) : Color.white;
+            if (EditorGUILayout.DropdownButton(new GUIContent(channelLabel), FocusType.Passive, EditorStyles.toolbarDropDown, GUILayout.Width(130)))
             {
-                tagBarScroll.x += Event.current.delta.y * 25f;
-                tagBarScroll.x = Mathf.Max(0f, tagBarScroll.x);
-                Event.current.Use();
-                Repaint();
+                PopupWindow.Show(GUILayoutUtility.GetLastRect(), new HLogChannelFilterPopup(tagBarTags, hiddenTags, CountLogsByChannel(), OnChannelFilterChanged));
+            }
+            GUI.color = Color.white;
+
+            if (GUILayout.Button(new GUIContent("+ Channel", "Log Channel Generator 창을 엽니다 (채널 추가 · 수정)"), EditorStyles.toolbarButton, GUILayout.Width(70)))
+            {
+                LogChannelGeneratorWindow.OpenWindow();
             }
 
+            GUILayout.FlexibleSpace();
             EditorGUILayout.EndHorizontal();
+        }
+
+        /// <summary> 드롭다운에 보일 채널별 로그 수 (열 때 한 번만 센다) </summary>
+        private static Dictionary<string, int> CountLogsByChannel()
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var history = HLogCore.History;
+            for (int i = 0; i < history.Count; i++)
+            {
+                string key = string.IsNullOrEmpty(history[i].Tag) ? UntaggedTag : history[i].Tag;
+                counts.TryGetValue(key, out int count);
+                counts[key] = count + 1;
+            }
+            return counts;
+        }
+
+        private void OnChannelFilterChanged()
+        {
+            SaveHiddenTags();
+            isDirty = true;
+            Repaint();
+        }
+
+        // 태그에 줄바꿈 등 어떤 글자든 들어올 수 있어("#A\nB# …") 구분자 대신 JSON으로 저장한다
+        [Serializable]
+        private class HiddenTagsData
+        {
+            public List<string> tags = new List<string>();
+        }
+
+        private void LoadHiddenTags()
+        {
+            hiddenTags.Clear();
+            string saved = EditorPrefs.GetString(PrefsHiddenTagsKey, string.Empty);
+            if (saved.Length == 0) return;
+            try
+            {
+                var data = JsonUtility.FromJson<HiddenTagsData>(saved);
+                if (data != null && data.tags != null) hiddenTags.UnionWith(data.tags);
+            }
+            catch (ArgumentException)
+            {
+                // 형식이 깨진 저장 값은 버린다 (모두 보이는 상태로 시작)
+            }
+        }
+
+        private void SaveHiddenTags()
+        {
+            var data = new HiddenTagsData();
+            data.tags.AddRange(hiddenTags);
+            EditorPrefs.SetString(PrefsHiddenTagsKey, JsonUtility.ToJson(data));
         }
 
         #endregion

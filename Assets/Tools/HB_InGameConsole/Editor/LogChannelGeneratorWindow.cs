@@ -159,7 +159,8 @@ namespace InGameConsoleSystem.Editor
         {
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("HLog Channel Generator (Class Extension)", EditorStyles.boldLabel);
-            EditorGUILayout.LabelField("정적 partial 클래스 HLog를 확장하여 HLog.[Channel].Log 형태의 인텔리센스 호출을 지원합니다.\n네임스페이스 없이 전역 클래스이므로 using HLog; 없이도 UnityEngine.UI 처럼 즉시 사용 가능합니다.\nUPM 패키지 환경에서도 생성 코드는 Assets 폴더에 안전하게 생성/관리됩니다.", EditorStyles.miniLabel);
+            // LabelField는 한 줄 높이로 고정돼 여러 줄이 잘린다 → 줄바꿈 높이를 계산하는 GUILayout.Label
+            GUILayout.Label("정적 partial 클래스 HLog를 확장하여 HLog.[Channel].Log 형태의 인텔리센스 호출을 지원합니다.\n네임스페이스 없이 전역 클래스이므로 using HLog; 없이도 UnityEngine.UI 처럼 즉시 사용 가능합니다.\nUPM 패키지 환경에서도 생성 코드는 Assets 폴더에 안전하게 생성/관리됩니다.", EditorStyles.wordWrappedMiniLabel);
             EditorGUILayout.EndVertical();
         }
 
