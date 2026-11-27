@@ -1,0 +1,28 @@
+{
+  "name": "com.hb.uiresolution",
+  "version": "0.2.0",
+  "displayName": "HB_UIResolution",
+  "description": "Editor tool for checking uGUI at many portrait screens: in Play mode it switches the Device Simulator device or Game view size, opens each UI through a project hook, and saves a screenshot, a layout JSON and hints (TMP overflow, off screen, safe area) per screen. Supports opening a UI and then switching screens (foldables) and resuming a stopped run.",
+  "unity": "6000.3",
+  "dependencies": {
+    "com.unity.ugui": "2.0.0"
+  },
+  "keywords": [
+    "ui",
+    "ugui",
+    "resolution",
+    "screenshot",
+    "foldable",
+    "safe area"
+  ],
+  "author": {
+    "name": "HoBeenH"
+  },
+  "samples": [
+    {
+      "displayName": "Example Hook",
+      "description": "IUIResolutionHook example that builds test canvases in code (top bar with safe area applied once, long TMP text, popup chain, masked scroll list, no-data target), and one example foldable .device (cover 1080x2424, inner 2076x2152; values taken from an Android foldable emulator). Put the hook in an Editor folder.",
+      "path": "Samples~/ExampleHook"
+    }
+  ]
+}

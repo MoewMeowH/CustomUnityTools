@@ -1,0 +1,20 @@
+{
+    "name": "HB.UIResolution.Editor",
+    "rootNamespace": "HB.UIResolution.Editor",
+    "references": [
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
+        "HB.UIResolution.CaptureHost"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
