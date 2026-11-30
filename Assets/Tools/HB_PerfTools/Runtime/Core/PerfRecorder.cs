@@ -101,6 +101,9 @@ namespace HB.Perf
         /// <summary>새 히치 그룹이 시작될 때 (groupId, frameIndex). 세션이 스크린샷을 예약하고 <see cref="SetScreenshotState"/>를 부른다.</summary>
         public Action<int, long> HitchGroupStarted;
 
+        /// <summary>기기 신호 마지막 값 — 1초 요약을 닫을 때 그대로 넣는다 (<see cref="PerfDeviceSignals"/>가 갱신).</summary>
+        public DeviceSignalValues Signals = DeviceSignalValues.Unknown;
+
         public PerfRecorder(PerfRecorderConfig config, IRecorderOutput output, PerfEventQueue queue, PerfClock clock)
         {
             m_Config = config;
@@ -272,6 +275,7 @@ namespace HB.Perf
 
             int row = batch.SummaryCount;
             m_Bucket.Close(raw, paused, m_CarriedOverMax, out batch.Summaries[row]);
+            batch.Summaries[row].Signals = Signals;
             m_CarriedOverMax = 0;
 
             if (batch.EventsOverflowed > 0)

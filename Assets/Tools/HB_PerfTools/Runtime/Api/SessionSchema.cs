@@ -34,6 +34,29 @@ namespace HB.Perf
 
         public const string CounterAttribution = "lastCompleted";
 
+        /// <summary>census/&lt;seq 4자리&gt;.json</summary>
+        public static string CensusFileName(int seq) => seq.ToString("D4") + ".json";
+
+        /// <summary>census 추적 타입의 정렬 기준: 크기가 0 아닌 항목이 있으면 bytes, 전부 0이면 count</summary>
+        public const string CensusSortedByBytes = "bytes";
+        public const string CensusSortedByCount = "count";
+
+        /// <summary>Android PowerManager THERMAL_STATUS_* 이름 (0~6), 그 밖은 unknown</summary>
+        public static string ThermalName(int status)
+        {
+            switch (status)
+            {
+                case 0: return "none";
+                case 1: return "light";
+                case 2: return "moderate";
+                case 3: return "severe";
+                case 4: return "critical";
+                case 5: return "emergency";
+                case 6: return "shutdown";
+                default: return "unknown";
+            }
+        }
+
         public static string EventKindName(PerfEventKind kind) => s_KindNames[(int)kind];
 
         private static readonly string[] s_KindNames =
@@ -68,8 +91,10 @@ namespace HB.Perf
         SceneLoading = 1 << 4,
         GcCollected = 1 << 5,
         Hitch = 1 << 6,
+        /// <summary>기기 신호 폴링(binder IPC)이 기준보다 오래 걸림</summary>
+        SelfCostSignals = 1 << 7,
 
-        ExcludedFromJudgement = SelfCostCensus | SelfCostSnapshot | SelfCostScreenshot | AppResumed
+        ExcludedFromJudgement = SelfCostCensus | SelfCostSnapshot | SelfCostScreenshot | AppResumed | SelfCostSignals
     }
 
     /// <summary>카운터 번호 = ValidMask 비트 위치. 헤더의 counters 배열도 이 순서.</summary>

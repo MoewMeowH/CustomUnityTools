@@ -23,6 +23,13 @@ namespace HB.Perf.Editor
         public int hitchN, carriedOverEvents;
         public float flushLagMs;
         public bool paused;
+        // 기기 신호 (3단계 · -1 = 값 없음). 그 전 판의 세션에는 키가 없어 초기값 -1이 남는다
+        public int thermalStatus = -1;
+        public float headroom = -1;
+        public long availMem = -1, memThreshold = -1;
+        public int lowMemory = -1, trimLevel = -1, importance = -1;
+        public float battery = -1;
+        public int batteryStatus = -1;
         /// <summary>이 1초의 누락 {종류: 수} (JsonUtility가 못 읽는 키 가변 객체라 따로 읽음)</summary>
         [NonSerialized] public PerfCount[] dropped = PerfJsonScan.NoCounts;
     }
@@ -103,7 +110,7 @@ namespace HB.Perf.Editor
     [Serializable]
     internal sealed class PerfFeaturesRecord
     {
-        public string androidTrace, screenshot, thermal, memorySignals, census;
+        public string androidTrace, screenshot, thermal, thermalHeadroom, memorySignals, battery, census;
         public bool asyncGpuReadback;
     }
 
@@ -122,6 +129,58 @@ namespace HB.Perf.Editor
         public PerfFeaturesRecord features;
         /// <summary>정상 종료 때 쓴 누락 합계 {종류: 수}</summary>
         [NonSerialized] public PerfCount[] dropTotals = PerfJsonScan.NoCounts;
+    }
+
+    [Serializable]
+    internal sealed class PerfCensusTimingRecord
+    {
+        public float gcMs, enumerateMs, typeCountMs, trackedMs, totalMs;
+        public long allocBytes;
+    }
+
+    [Serializable]
+    internal sealed class PerfCensusMemoryRecord
+    {
+        public long resident = -1, totalMem = -1, gcUsed = -1;
+    }
+
+    [Serializable]
+    internal sealed class PerfCensusTypeRecord
+    {
+        public string type;
+        public int count;
+    }
+
+    [Serializable]
+    internal sealed class PerfCensusItemRecord
+    {
+        public string name;
+        public int count;
+        public long bytes;
+    }
+
+    [Serializable]
+    internal sealed class PerfCensusTrackedRecord
+    {
+        public string name, sortedBy;
+        public int objects, distinctNames, restObjects, restNames;
+        public long bytes, cutoff, restBytes;
+        public bool sizeKnown, truncated;
+        public PerfCensusItemRecord[] items;
+    }
+
+    /// <summary>census/&lt;seq&gt;.json</summary>
+    [Serializable]
+    internal sealed class PerfCensusRecord
+    {
+        public int schemaVersion, seq, objectCount, topK;
+        public string label, trigger, delayBasis;
+        public double raw, act, delaySec;
+        public bool gcCollectRan, hasMemory;
+        public PerfCensusTimingRecord timing;
+        public PerfCensusMemoryRecord memory;
+        public PerfCensusTypeRecord[] types;
+        public PerfCensusTrackedRecord[] tracked;
     }
 
     [Serializable]
@@ -181,6 +240,9 @@ namespace HB.Perf.Editor
         public readonly List<string> ManualFiles = new List<string>();
         public readonly List<PerfHitchGroup> HitchGroups = new List<PerfHitchGroup>();
         public readonly List<PerfSnapshotEntry> ManualSaves = new List<PerfSnapshotEntry>();
+        public readonly List<string> CensusFiles = new List<string>();
+        /// <summary>seq 순. 라벨 · 시각은 census 이벤트에서, 이벤트가 없으면 파일에서 (본문은 <see cref="PerfCensusEntry.Load"/>)</summary>
+        public readonly List<PerfCensusEntry> Censuses = new List<PerfCensusEntry>();
         /// <summary>읽다 버린 줄 · 빠진 파일 (경고 배너용)</summary>
         public readonly List<string> Warnings = new List<string>();
 
@@ -355,7 +417,9 @@ namespace HB.Perf.Editor
             ListFiles(Path.Combine(sessionDir, SessionSchema.HitchFolder), "*.ndjson", data.HitchFiles);
             ListFiles(Path.Combine(sessionDir, SessionSchema.HitchFolder), "*" + SessionSchema.ScreenshotExtension, data.ScreenshotFiles);
             ListFiles(Path.Combine(sessionDir, SessionSchema.ManualFolder), "*.ndjson", data.ManualFiles);
+            ListFiles(Path.Combine(sessionDir, SessionSchema.CensusFolder), "*.json", data.CensusFiles);
             BuildIndex(data);
+            BuildCensusIndex(data);
             return data;
         }
 
@@ -387,6 +451,51 @@ namespace HB.Perf.Editor
 
             foreach (string path in data.ManualFiles)
                 data.ManualSaves.Add(new PerfSnapshotEntry { Path = path, Meta = ReadSnapshotMeta(path, data.Warnings) });
+        }
+
+        /// <summary>census 파일 목록 + census 이벤트(value = seq)로 라벨 · 시각을 붙인다. 이벤트가 없으면(누락) 그 파일만 바로 읽는다.</summary>
+        private static void BuildCensusIndex(PerfSessionData data)
+        {
+            var bySeq = new Dictionary<int, PerfEventRecord>();
+            foreach (var e in data.Events)
+            {
+                // 쓰기 스레드가 남긴 실패 · 건너뜀 이벤트(text2가 failed: · skipped:)가 아닌 수집 이벤트
+                if (e.kind != "census" || e.text2 == null || e.text2.Contains(":")) continue;
+                bySeq[(int)e.value] = e;
+            }
+            foreach (string path in data.CensusFiles)
+            {
+                int seq = GroupIdFromName(path);
+                var entry = new PerfCensusEntry { Path = path, Seq = seq };
+                if (bySeq.TryGetValue(seq, out var e))
+                {
+                    entry.Label = e.text;
+                    entry.Trigger = e.text2;
+                    entry.RawMs = e.raw;
+                }
+                else
+                {
+                    var record = entry.Load(data.Warnings);
+                    if (record != null)
+                    {
+                        entry.Label = record.label;
+                        entry.Trigger = record.trigger;
+                        entry.RawMs = record.raw;
+                    }
+                }
+                data.Censuses.Add(entry);
+            }
+            data.Censuses.Sort((a, b) => a.Seq.CompareTo(b.Seq));
+        }
+
+        /// <summary>census 파일 하나 (한 줄 JSON). 읽지 못하면 null과 경고.</summary>
+        public static PerfCensusRecord ReadCensus(string path, List<string> warnings)
+        {
+            string text = ReadAllTextShared(path, warnings);
+            if (text == null) return null;
+            var record = TryParse<PerfCensusRecord>(text);
+            if (record == null) warnings.Add($"{Path.GetFileName(path)}: 읽을 수 없음");
+            return record;
         }
 
         /// <summary>"0003_01.ndjson" · "0003.rgb" → 3. 숫자가 아니면 -1.</summary>

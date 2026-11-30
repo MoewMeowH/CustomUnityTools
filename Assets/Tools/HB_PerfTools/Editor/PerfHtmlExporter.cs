@@ -87,6 +87,7 @@ namespace HB.Perf.Editor
             long used = Bytes(summaryJson) + Bytes(eventsJson) + Bytes(Template) + Bytes(Script) + 64 * 1024; // 개요 · 배너 몫
             foreach (var g in d.HitchGroups) used += MetaBytes(mj => WriteHitchMeta(mj, d, g));
             foreach (var m in d.ManualSaves) used += MetaBytes(mj => WriteManualMeta(mj, d, m));
+            used += MetaBytes(mj => WriteCensus(mj, d));
             if (used > BudgetBytes) r.BaseBytes = used;
 
             // 히치: 메타는 늘, 프레임은 예산 안에서 앞 그룹부터
@@ -150,6 +151,8 @@ namespace HB.Perf.Editor
             j.Field("session", d.Name);
             j.Field("generated", "HB_PerfTools " + (d.Header?.packageVersion ?? "?") + " · 만든 시각 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm", Inv));
             j.Field("anyGpu", s.GpuValidFrames > 0);
+            var signals = PerfSignalStats.Compute(d);
+            j.Field("anySignal", signals.AnyThermal || signals.AnyHeadroom || signals.AnyMemory);
             j.Field("eventsTotal", (long)r.EventsTotal);
             j.Key("banners").BeginArray();
             foreach (var b in Banners(d, r))
@@ -159,7 +162,9 @@ namespace HB.Perf.Editor
             j.EndArray();
             j.Key("overview").BeginArray();
             foreach (var row in Overview(d, s)) j.BeginArray().Value(row[0]).Value(row[1]).EndArray();
+            foreach (var row in signals.Rows()) j.BeginArray().Value(row[0]).Value(row[1]).EndArray();
             j.EndArray();
+            WriteCensus(j, d);
             j.Key("notes").BeginArray();
             foreach (string n in Notes) j.Value(n);
             j.EndArray();
@@ -206,6 +211,50 @@ namespace HB.Perf.Editor
             string result = html.ToString();
             r.Bytes = Bytes(result);
             return result;
+        }
+
+        private const int CensusRows = 30;
+        private const int CensusRowsPerType = 10;
+
+        /// <summary>인구 조사: 목록 표 + 라벨마다 첫 조사 → 마지막 조사 비교 (표 줄로 만들어 넣는다 — JS는 textContent로만 그림).</summary>
+        private static void WriteCensus(PerfJsonBuilder j, PerfSessionData d)
+        {
+            j.Key("censusHead").BeginArray();
+            foreach (string h in PerfCensusReport.ListHead) j.Value(h);
+            j.EndArray();
+            j.Key("censusList");
+            Rows(j, PerfCensusReport.ListRows(d));
+            j.Key("censusIncreasedHead").BeginArray();
+            foreach (string h in PerfCensusReport.IncreasedHead) j.Value(h);
+            j.EndArray();
+            j.Key("censusDiffs").BeginArray();
+            foreach (var pair in PerfCensusDiff.FirstToLastByLabel(d))
+            {
+                var diff = pair.Value;
+                j.BeginObject();
+                j.Field("title", PerfCensusReport.DiffTitle(pair.Key, diff));
+                j.Key("summary");
+                Rows(j, PerfCensusReport.SummaryRows(diff));
+                j.Field("increasedTotal", (long)diff.Increased.Count);
+                j.Key("increased");
+                Rows(j, PerfCensusReport.IncreasedRows(diff, CensusRowsPerType));
+                j.Key("types");
+                Rows(j, PerfCensusReport.TypeRows(diff, CensusRows));
+                j.EndObject();
+            }
+            j.EndArray();
+        }
+
+        private static void Rows(PerfJsonBuilder j, List<string[]> rows)
+        {
+            j.BeginArray();
+            foreach (var row in rows)
+            {
+                j.BeginArray();
+                foreach (string c in row) j.Value(c);
+                j.EndArray();
+            }
+            j.EndArray();
         }
 
         private static void WriteHitchMeta(PerfJsonBuilder j, PerfSessionData d, PerfHitchGroup g)
@@ -315,6 +364,11 @@ namespace HB.Perf.Editor
             Column(j, "gc", sums, x => x.gcUsed > 0 ? x.gcUsed / (1024.0 * 1024.0) : double.NaN);
             Column(j, "paused", sums, x => x.paused ? 1 : 0);
             Column(j, "hitch", sums, x => x.hitchN);
+            // 기기 신호 (-1 = 값 없음 → null)
+            Column(j, "th", sums, x => x.thermalStatus >= 0 ? x.thermalStatus : double.NaN);
+            Column(j, "hr", sums, x => x.headroom >= 0 ? x.headroom : double.NaN);
+            Column(j, "avail", sums, x => x.availMem >= 0 ? x.availMem / (1024.0 * 1024.0) : double.NaN);
+            Column(j, "low", sums, x => x.lowMemory == 1 ? 1 : 0);
             j.EndObject();
             return j.ToString();
         }
@@ -336,7 +390,7 @@ namespace HB.Perf.Editor
             return j.ToString();
         }
 
-        /// <summary>HTML 필터 · 색: e 오류, w 경고, s 씬, m Mark · 스코프, h 히치 · 수동 저장, r 녹화기 상태, o 그 밖.</summary>
+        /// <summary>HTML 필터 · 색: e 오류, w 경고, s 씬, m Mark · 스코프, h 히치 · 수동 저장, c Census · 기기 신호, r 녹화기 상태, o 그 밖.</summary>
         private static string Category(PerfEventRecord e)
         {
             if (PerfEventInfo.IsError(e)) return "e";
@@ -353,6 +407,10 @@ namespace HB.Perf.Editor
                 case "hitch_chunk":
                 case "manual_save":
                 case "screenshot": return "h";
+                case "census":
+                case "census_skipped_busy":
+                case "signal_state":
+                case "low_memory": return "c";
                 case "drop_notice":
                 case "writer_lag":
                 case "storage_limit":
@@ -458,6 +516,9 @@ namespace HB.Perf.Editor
             "히치 · 수동 저장 상세의 이벤트는 이 HTML에 넣은 이벤트 중 그 시간 범위인 것이다.",
             "CPU · Draw 등 세션 평균은 초별 평균을 프레임 수로 가중했다. 헤더에서 안 열린 카운터는 측정 안 됨으로, 일부 초만 값이 없으면 평균이 낮게 나올 수 있다.",
             "일시정지 구간(회색)은 pause · resume 이벤트로 그렸다. 재개 기록 없이 끝난 일시정지는 마지막으로 알 수 있는 시각까지다.",
+            "인구 조사(Census) 크기는 Profiler.GetRuntimeMemorySizeLong이다. 공유 에셋이 여러 이름에 겹칠 수 있어 합은 참고치이고 세션 총메모리가 아니다. 크기가 전부 0인 타입은 크기 없음으로 개수만 비교했다.",
+            "인구 조사는 타입마다 상위 K개 이름만 남긴다. 경계는 한쪽 조사에서 잘림 기준 이하라 실제로는 그쪽에도 있었을 수 있는 이름이다. 자동 조사는 마지막 씬 이벤트부터 지연 시간 뒤에 잡았다.",
+            "기기 신호(발열 · 메모리 · 배터리)는 주기 폴링의 마지막 값이다 (발열 여유 10초 · 메모리 5초 · 배터리 10초, 발열 상태는 변화 리스너).",
         };
 
         private static string F(double v) => v.ToString("0.##", Inv);
@@ -545,9 +606,12 @@ var rows = [
   { c: canvas(100), title: D.anyGpu ? 'GPU (ms) - 유효 표본이 있는 초만' : 'GPU 표본 없음 (Frame Timing Stats 꺼짐 또는 미지원)', unit: 'ms', min: 16.7, refs: [], lines: [{ y: S.gpu, color: '#b380ff' }] },
   { c: canvas(100), title: '메모리 (MB) - 주황: App Resident, 하늘: Total Used, 초록: GC Used', unit: 'MB', min: 1, refs: [], lines: [{ y: S.res, color: '#ff9933' }, { y: S.tot, color: '#66ccff' }, { y: S.gc, color: '#66ff80' }] }
 ];
+if (D.anySignal) rows.push({ c: canvas(90), title: '기기 신호 - 선: 발열 여유 (1.0 = 스로틀 시작), 배경: 발열 상태 (노랑 light · 주황 moderate · 빨강 severe 이상), 아래 분홍: lowMemory', unit: '', min: 1.2, refs: [1.0], gap: 15000, thermal: true, lines: [{ y: S.hr, color: '#ffbf4d' }] });
+var THC = [null, 'rgba(255,230,77,0.18)', 'rgba(255,153,51,0.25)', 'rgba(255,51,51,0.32)', 'rgba(255,51,51,0.32)', 'rgba(255,51,51,0.32)', 'rgba(255,51,51,0.32)'];
 var lane = canvas(18);
 var hover = add(app, el('div', 'hover', ' '));
-var CAT = { e: '#ff4d4d', w: '#ffd94d', s: '#66ff80', h: '#ff7350', m: 'rgba(204,204,204,0.6)', r: '#bf99ff', o: '#bf99ff' };
+var CAT = { e: '#ff4d4d', w: '#ffd94d', s: '#66ff80', h: '#ff7350', m: 'rgba(204,204,204,0.6)', c: '#4de6e6', r: '#bf99ff', o: '#bf99ff' };
+var TH = ['none', 'light', 'moderate', 'severe', 'critical', 'emergency', 'shutdown'];
 
 function prep(c) {
   var dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
@@ -566,6 +630,11 @@ function drawRow(r) {
   D.pauses.forEach(function (q) { band(p, q[0], q[1], 'rgba(128,128,128,0.18)'); });
   D.hitches.forEach(function (h) { band(p, h.startMs, h.endMs, 'rgba(255,64,51,0.18)'); });
   D.manual.forEach(function (m) { band(p, m.requestedAtMs, m.requestedAtMs, 'rgba(90,153,255,0.9)'); });
+  if (r.thermal) for (var k = i0; k < i1; k++) {
+    var tc = S.th[k] === null ? null : THC[S.th[k]];
+    if (tc) band(p, S.t[k] - 1000, S.t[k], tc);
+    if (S.low[k]) { var lx0 = Math.max(0, xOf(S.t[k] - 1000, p.w, view.a, view.b)), lx1 = Math.min(p.w, xOf(S.t[k], p.w, view.a, view.b)); if (lx1 >= 0 && lx0 <= p.w) { g.fillStyle = 'rgba(255,51,204,0.9)'; g.fillRect(lx0, p.h - 4, Math.max(1, lx1 - lx0), 4); } }
+  }
   g.fillStyle = 'rgba(255,255,255,0.08)';
   r.refs.forEach(function (v) { if (v < yMax) g.fillRect(0, p.h - v / yMax * p.h, p.w, 1); });
   r.lines.forEach(function (l) {
@@ -575,7 +644,7 @@ function drawRow(r) {
       var v = l.y[i];
       if (v === null || (r.unit === 'ms' && S.n[i] === 0)) { pen = false; continue; }
       var x = xOf(S.t[i], p.w, view.a, view.b), y = p.h - Math.min(1, v / yMax) * p.h;
-      if (pen && S.t[i] - prevT > 1500) pen = false;
+      if (pen && S.t[i] - prevT > (r.gap || 1500)) pen = false;
       if (!pen) { g.moveTo(x, y); pen = true; } else g.lineTo(x, y);
       prevT = S.t[i];
     }
@@ -593,7 +662,9 @@ function showHover(t, width) {
   var i = lowerBound(S.t, t), txt = sec(t);
   if (i < S.t.length && S.t[i] - 1000 <= t)
     txt += '  ·  ' + S.n[i] + ' 프레임, 평균 ' + num(S.avg[i], 2) + ' ms, 최대 ' + num(S.max[i], 2) + ' ms, 1% low ' + num(S.p1[i], 2) + ' ms' +
-      (S.gpu[i] !== null ? ', GPU ' + num(S.gpu[i], 2) + ' ms' : '') + ', Resident ' + num(S.res[i], 1) + ' MB, 히치 ' + S.hitch[i] + (S.paused[i] ? ' (여기서 일시정지에 들어감)' : '');
+      (S.gpu[i] !== null ? ', GPU ' + num(S.gpu[i], 2) + ' ms' : '') + ', Resident ' + num(S.res[i], 1) + ' MB, 히치 ' + S.hitch[i] +
+      (S.th[i] !== null ? ', 발열 ' + (TH[S.th[i]] || S.th[i]) : '') + (S.hr[i] !== null ? ', 여유 ' + num(S.hr[i], 2) : '') +
+      (S.avail[i] !== null ? ', 가용 ' + num(S.avail[i], 0) + ' MB' + (S.low[i] ? ' (lowMemory)' : '') : '') + (S.paused[i] ? ' (여기서 일시정지에 들어감)' : '');
   var tol = (view.b - view.a) / Math.max(1, width) * 3, a = lowerBound(EVT, t - tol), b = lowerBound(EVT, t + tol), lines = [txt];
   for (var k = a; k < b && k < a + 4; k++) lines.push('  ' + D.events[k][1] + ': ' + D.events[k][3]);
   if (b - a > 4) lines.push('  ... 외 ' + (b - a - 4) + '건');
@@ -633,7 +704,7 @@ function frameChart(parent, f) {
     for (i = 0; i < n; i++) {
       var x = xOf(f.raw[i], p.w, a, b);
       if (f.flags[i] & 64) { g.fillStyle = 'rgba(255,64,51,0.35)'; g.fillRect(x, 0, 1, p.h); }
-      if (f.flags[i] & 15) { g.fillStyle = 'rgba(180,180,180,0.8)'; g.fillRect(x, p.h - 6, 1, 6); }
+      if (f.flags[i] & 143) { g.fillStyle = 'rgba(180,180,180,0.8)'; g.fillRect(x, p.h - 6, 1, 6); }
       if (f.flags[i] & 16) { g.fillStyle = 'rgba(102,255,128,0.9)'; g.fillRect(x, p.h - 6, 1, 6); }
     }
     [[f.gpu, '#b380ff'], [f.wall, '#ff8c40']].forEach(function (l) {
@@ -698,10 +769,21 @@ D.manual.forEach(function (m) {
   });
 });
 
+// ---- 인구 조사 ----
+add(app, el('h2', null, '메모리 인구 조사 (' + D.censusList.length + ')'));
+if (D.censusList.length) table(app, D.censusHead, D.censusList);
+D.censusDiffs.forEach(function (c) {
+  var det = add(app, el('details', 'item'));
+  add(det, el('summary', null, c.title));
+  table(det, ['항목', '증감'], c.summary);
+  if (c.increased.length) { add(det, el('div', 'cap', '늘어난 이름 (누수 후보, 추적 타입마다 크기 · 개수 변화가 큰 순 ' + c.increased.length + ' / ' + c.increasedTotal + ', 경계 = 잘림 경계)')); table(det, D.censusIncreasedHead, c.increased); }
+  if (c.types.length) { add(det, el('div', 'cap', '늘어난 타입 (전체 객체, 개수)')); table(det, ['타입', '개수'], c.types); }
+});
+
 // ---- 이벤트 ----
 add(app, el('h2', null, '이벤트 (' + D.events.length + (D.eventsTotal > D.events.length ? ' / 전체 ' + D.eventsTotal : '') + ')'));
 var fbar = add(app, el('div', 'bar')), sel = add(fbar, el('select'));
-[['', '전체'], ['e', '오류'], ['w', '경고'], ['s', '씬'], ['m', 'Mark · 스코프'], ['h', '히치 · 수동 저장'], ['r', '녹화기 상태']].forEach(function (o) { var op = add(sel, el('option', null, o[1])); op.value = o[0]; });
+[['', '전체'], ['e', '오류'], ['w', '경고'], ['s', '씬'], ['m', 'Mark · 스코프'], ['h', '히치 · 수동 저장'], ['c', 'Census · 기기 신호'], ['r', '녹화기 상태']].forEach(function (o) { var op = add(sel, el('option', null, o[1])); op.value = o[0]; });
 var q = add(fbar, el('input')); q.type = 'search'; q.placeholder = '찾기';
 var etable = add(app, el('table')), more = add(app, el('button', null, '더 보기')), shown = 0, matches = [];
 function showMore() {

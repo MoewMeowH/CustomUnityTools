@@ -13,9 +13,11 @@ Unity Profiler를 대신하지 않습니다. "문제가 난 그 순간"을 남�
 | `HB_PERF` 심볼 하나로 켜고 끔 (꺼지면 호출까지 컴파일에서 빠짐) | [켜기 · 끄기](#켜기--끄기) |
 | 에디터 뷰어(타임라인 · 히치 상세 · 이벤트), Android 기기에서 adb로 가져오기 | [뷰어 · 가져오기](#뷰어--가져오기) |
 | 세션을 단독 HTML 한 장 · AI용 report.md로 내보내기 | [내보내기](#내보내기) |
+| 씬 전환 뒤 · `Perf.Census`로 메모리 인구 조사, 같은 라벨끼리 늘어난 것(누수 후보) 비교 | [메모리 인구 조사](#메모리-인구-조사-census) |
+| Android 발열 상태 · 발열 여유 · 시스템 메모리 · 배터리를 1초 요약에 같이 기록 | [기기 신호](#기기-신호) |
 
-> 녹화 코어(1단계)와 뷰어 · adb 가져오기 · HTML · report.md(2단계)가 들어 있습니다.
-> 메모리 인구 조사(`Perf.Census`) · Android 발열 · 메모리 신호는 3단계에서 들어옵니다.
+> 녹화 코어(1단계), 뷰어 · adb 가져오기 · HTML · report.md(2단계), 메모리 인구 조사 · Android 기기 신호(3단계)가 들어 있습니다.
+> iOS 발열 · 메모리 신호와 iOS 세션 가져오기는 범위 밖입니다 (런타임 녹화 자체는 iOS · PC에서도 돕니다).
 
 ---
 
@@ -78,7 +80,7 @@ Perf.Mark("BossSpawn");              // 순간 표시 (아무 스레드)
 Perf.BeginScope("LoadInventory");    // 같은 스레드에서 EndScope와 짝 (아무 스레드, 깊이 32)
 Perf.EndScope();
 Perf.SaveNow("상점 열 때 끊김");     // 최근 60초 + 메모 저장 (메인 스레드)
-Perf.Census("AfterLobby");           // 메모리 인구 조사 (메인 스레드) — 3단계에서 동작
+Perf.Census("AfterLobby");           // 메모리 인구 조사 (메인 스레드)
 ```
 
 - **스레드**: `Mark` · `BeginScope` · `EndScope`는 아무 스레드에서나 부를 수 있습니다. `SaveNow` · `Census`는 메인 스레드 전용이며, 다른 스레드에서 부르면 무시하고 세션에 한 번 경고합니다.
@@ -96,10 +98,11 @@ try { LoadInventory(); }
 finally { Perf.EndScope(); }
 ```
 - **SaveNow**: 앞 요청을 아직 쓰는 중이면 거절합니다(`rejected_busy`, 메모는 합치지 않음). 결과는 `events.ndjson`의 `manual_save`(`accepted` → `written` / `failed:…`)로 확인합니다.
+- **Census**: 그 프레임에 바로 조사합니다. 앞 조사 결과를 아직 쓰는 중이면 건너뜁니다(`census_skipped_busy`). 같은 라벨끼리 비교하므로 같은 지점(예: 로비에 돌아올 때마다)에서 같은 라벨로 부르세요.
 
 ### Android ATrace
 
-Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은 스레드 시작/끝) · 히치(`HBPerf.Hitch`) · 씬 전환 · `SaveNow`가 NDK `ATrace_*`로도 나갑니다. Perfetto · AGI 타임라인에서 호출한 원래 스레드에 보입니다.
+Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은 스레드 시작/끝) · 히치(`HBPerf.Hitch`) · 씬 전환 · `SaveNow` · Census(`HBPerf.Census`)가 NDK `ATrace_*`로도 나갑니다. Perfetto · AGI 타임라인에서 호출한 원래 스레드에 보입니다.
 - API 23 이상. 카운터(1초 평균 프레임 시간 µs · Resident KB · 히치 누계)는 API 29 이상. 미만이면 헤더 `features.androidTrace`에 "미지원"으로 남습니다.
 - 트레이스가 꺼져 있으면 네이티브 호출을 하지 않습니다. 켜진 것은 프레임마다 한 번 확인하므로 켠 뒤 첫 마커까지 최대 한 프레임 늦습니다.
 - 설정 `Export Android Trace`로 끌 수 있습니다.
@@ -114,8 +117,9 @@ Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은
 | 파일 | 내용 |
 |---|---|
 | `header.json` | 스키마 판, 패키지 · Unity · 앱 판, 기기 · OS · 그래픽 API, 설정 전부, 카운터 목록과 Valid, 기능 지원 상태, 시계 기준. 정상 종료 때 `cleanExit: true` · 누락 합계로 교체 |
-| `summary_1s.ndjson` | 1초마다 한 줄: 프레임 수 · 평균 · 최대 · 1% low, CPU 메인/렌더, GPU(유효 표본 수), Draw/SetPass, 메모리, GC, 히치 수, 누락, `paused` |
-| `events.ndjson` | 마크 · 스코프 · 씬 · 일시정지/재개 · 품질 변경 · lowMemory · HLog · 히치 · 수동 저장 · 누락 · 쓰기 오류 |
+| `summary_1s.ndjson` | 1초마다 한 줄: 프레임 수 · 평균 · 최대 · 1% low, CPU 메인/렌더, GPU(유효 표본 수), Draw/SetPass, 메모리, GC, 히치 수, 누락, `paused`, 기기 신호 마지막 값(`thermalStatus` · `headroom` · `availMem` · `memThreshold` · `lowMemory` · `trimLevel` · `importance` · `battery` · `batteryStatus`, -1 = 값 없음) |
+| `events.ndjson` | 마크 · 스코프 · 씬 · 일시정지/재개 · 품질 변경 · lowMemory · HLog · 히치 · 수동 저장 · 인구 조사 · 기기 신호 변화(`signal_state`) · 누락 · 쓰기 오류 |
+| `census/<seq>.json` | 인구 조사 한 번: 라벨 · 방식 · 객체 수 · 단계별 비용, 그때 메모리, 전체 타입별 개수, 추적 타입별 이름 · 개수 · 크기 (상위 K + 나머지) |
 | `hitches/<group>_<chunk>.ndjson` | 첫 줄 메타(그룹 · 청크 · 끝난 이유 · 스크린샷 상태 · 열린 스코프), 다음 줄부터 전 해상도 프레임 |
 | `hitches/<group>.rgb` | 히치 스크린샷 원본 (긴 변 480px RGB24 + 머리). 가져올 때 뷰어가 옆에 PNG를 만듭니다 |
 | `manual/<id>.ndjson` | `SaveNow` 결과: 메모 · 담긴 초 · 열린 스코프 + 프레임 |
@@ -126,14 +130,14 @@ Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은
 - `gcUsedDelta`는 관리 힙 사용량의 순증감입니다. 할당량이 아니며 GC와 겹치면 0이나 음수가 됩니다.
 - HLog 로그는 받은 시각으로 놓이고, 원래 시각은 `text2`에 문자열로 남습니다 (메인 스레드에서 늦게 전달될 수 있음).
 - 저장은 전용 백그라운드 스레드가 합니다. 오래된 세션은 시작 때 폴더 단위로 지웁니다 (`Max Sessions` · `Max Storage MB`, 현재 세션 제외).
-- 현재 세션의 저장 한도는 예산을 나눕니다. 큰 파일(히치 · 수동 저장 · 스크린샷)이 `Max Storage MB`를 넘으면 큰 파일만 멈춥니다 (`storage_limit`).
+- 현재 세션의 저장 한도는 예산을 나눕니다. 큰 파일(히치 · 수동 저장 · 스크린샷 · 인구 조사)이 `Max Storage MB`를 넘으면 큰 파일만 멈춥니다 (`storage_limit`).
 - 1초 기록(summary · events)도 따로 `Max Storage MB`까지 씁니다. 넘으면 Mark · 스코프 이벤트부터 버리고 누락 수만 남깁니다 (`storage_limit` text `journal` · `drop_notice` text `journal_limit`). 오류 · 씬 · 히치 · 수동 저장 이벤트와 1초 요약은 계속 씁니다.
 - 그래서 한 세션은 최대 약 `Max Storage MB` × 2입니다.
 
 ### 히치
 
 - 판정: 프레임 벽시계 간격 > max(`Hitch Absolute Ms` 50, 최근 유효 프레임 120개 중앙값 × `Hitch Multiplier` 2). 중앙값 표본이 30개 미만이면 50ms만 봅니다.
-- 녹화기 자신이 큰 일을 한 프레임(스냅샷 복사 · 스크린샷), 시작 · 복귀 첫 프레임은 판정에서 뺍니다. 씬 로드 프레임은 빼지 않고 표시만 합니다.
+- 녹화기 자신이 큰 일을 한 프레임(스냅샷 복사 · 스크린샷 · 인구 조사 · 2ms를 넘긴 기기 신호 폴링), 시작 · 복귀 첫 프레임은 판정에서 뺍니다. 씬 로드 프레임은 빼지 않고 표시만 합니다.
 - 중앙값 창에는 히치 프레임도 들어갑니다. 계속 느려지면 기준이 따라 올라가 히치가 그칩니다 — 지속적인 저하는 1초 요약에서 봅니다. 50ms를 넘는 프레임은 늘 히치입니다.
 - 히치 그룹: 첫 히치 앞 5초부터, 히치가 이어지면 마지막 히치 뒤 3초까지. 30초를 넘으면 같은 그룹 번호로 청크를 나눠 이어 씁니다. 일시정지 · 종료가 먼저 오면 그때까지를 씁니다.
 - 스크린샷: 히치 감지 **직후** 프레임을 비동기로 읽어 둡니다 (쿨다운 3초 · 세션 30장, 기기에서 인코딩하지 않음). 비동기 GPU 읽기를 못 하는 기기는 찍지 않습니다.
@@ -145,6 +149,34 @@ Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은
   - `backgroundEnd`: 마지막 요약 줄이 일시정지 중 — 백그라운드에서 끝남 (Android 최근 앱 밀기 등).
   - `foregroundAbnormal`: 그 밖 — 크래시 · 강제 종료 추정.
 - 새 세션 `header.json`의 `previousSession`, `events.ndjson` 첫 줄 `previous_abnormal_exit`에도 남습니다.
+
+### 메모리 인구 조사 (Census)
+
+`Resources.FindObjectsOfTypeAll`로 그 순간 메모리에 있는 Unity 객체를 셉니다. 비용이 커서 자동은 씬 전환 때만 합니다.
+- **자동**: 씬 로드 · 언로드 · 활성 씬 변경마다 예약을 `Census Delay Seconds`(3초, 앱이 앞에 있는 시간) 뒤로 다시 잡습니다. 연속 전환은 한 번으로 합쳐집니다. 라벨은 `auto:<활성 씬 이름>`입니다. "씬이 안정됐는지"는 보지 않고 지연 시간으로만 잡습니다.
+- **수동**: `Perf.Census("라벨")`.
+- **모으는 것**: 전체 객체는 타입별 개수만 셉니다 (`.name`을 부르지 않음). `Census Tracked Types`(Texture2D · RenderTexture · Mesh · AudioClip · Material · Shader · AnimationClip · AssetBundle, 하위 타입 포함)만 이름 · 크기(`Profiler.GetRuntimeMemorySizeLong`)를 봅니다. 이름별로 묶어 타입마다 상위 `Census Top K Per Type`(200)개와 나머지(개수 · 합계)를 남깁니다.
+  - 크기가 0이 아닌 항목이 있으면 크기순, 전부 0이면(빌드 · 플랫폼에 따라 크기를 못 얻음) "크기 없음"으로 같은 이름 개수순입니다. 잘렸으면 K번째 값을 `cutoff`로 남깁니다.
+- 열거 · 타입 집계 · 이름/크기 조회 시간을 따로 남깁니다 (대형 씬 비용 확인용). 조사한 프레임은 히치 판정에서 뺍니다.
+- `Census Gc Collect Before`(기본 끔)를 켜면 조사 전에 `GC.Collect()`와 `GC.WaitForPendingFinalizers()`를 합니다 — 더 정확하지만 그 순간 끊깁니다 (종료자가 오래 걸리면 그만큼 메인 스레드가 기다림).
+- 조사 배열 할당 때문에 직후 GC가 돌 수 있습니다. 조사 동안 관리 힙 증가량을 `timing.allocBytes`로 남기고, 뷰어 · report.md는 조사 뒤 2초 안의 GC 수거를 "직후 GC"로 같이 보입니다 (조사 전 GC.Collect를 켰으면 그 수거도 포함).
+- 수집 중 예외가 나면 조사를 건너뛰고 `census` 이벤트에 `failed:<예외>`를 남깁니다 (게임 코드로 던지지 않음). 쓰기 실패 · 저장 한도는 `failed:` · `skipped:`로 남습니다.
+
+### 기기 신호
+
+Android 플레이어에서 `AndroidJavaObject`로 직접 읽습니다 (메인 스레드). API 레벨은 시작 때 한 번 읽어 나눕니다 (minSdk를 가정하지 않음). 상태는 `header.json`의 `features`(thermal · thermalHeadroom · memorySignals · battery)에 남습니다.
+
+| 신호 | API | 주기 | 기록 |
+|---|---|---|---|
+| 발열 상태 | 29+ | 변화 리스너 | `thermalStatus` (0 none … 6 shutdown), 바뀌면 `signal_state` |
+| 발열 여유 | 30+ | 10초 | `headroom` (`getThermalHeadroom(10)`, 1.0 = 스로틀 시작 수준). NaN이면 값 없음 + 이벤트, 3번 연속이면 세션 동안 중단 |
+| 시스템 메모리 | 전부 | 5초 | `availMem` · `memThreshold` · `lowMemory`(`ActivityManager.MemoryInfo`), `trimLevel` · `importance`(`getMyMemoryState`). lowMemory · trim이 바뀌면 이벤트 |
+| 배터리 | 전부 (모든 플랫폼) | 10초 | `battery` · `batteryStatus` (`SystemInfo`) |
+
+- 신호마다 오류를 따로 다룹니다. 메서드 · 클래스가 없는 등 영구 오류면 그 신호만 끄고, 그 밖은 주기를 두 배로(최대 8배) 늘려 다시 읽습니다. 모두 `signal_state` 이벤트로 남습니다. 읽지 못한 동안 그 칸은 -1(값 없음)입니다.
+- 발열 여유 · 메모리는 기기에서 시스템 서비스 호출(binder)이라 오래 걸릴 수 있습니다. 한 프레임의 폴링이 2ms를 넘으면 다음 표본에 `SelfCostSignals`를 달아 히치 판정에서 뺍니다.
+- API 34+에서는 `onTrimMemory` · `onLowMemory`가 대부분 오지 않습니다. 그래서 `Application.lowMemory` 이벤트와 별도로 5초 폴링을 같이 씁니다.
+- CPU 클럭(`/sys`)은 읽지 않습니다 (기기마다 다르고 막혀 있는 경우가 많음).
 
 ---
 
@@ -186,9 +218,10 @@ Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은
 | 탭 | 내용 |
 |---|---|
 | 개요 | 기기 · 빌드 · 측정 안 된 카운터, 프레임 시간 평균 · 최대 · 1% low, CPU · GPU, 메모리 처음 → 마지막 · 최대 |
-| 타임라인 | 프레임 시간(초별 최대 · 평균) · GPU · 메모리 줄과 이벤트. 휠로 확대 · 축소, 끌어서 이동. 빨간 띠는 히치(누르면 상세), 파란 선은 수동 저장, 회색은 일시정지 |
+| 타임라인 | 프레임 시간(초별 최대 · 평균) · GPU · 메모리 줄과 이벤트, 기기 신호가 있으면 발열 줄(배경 = 발열 상태, 선 = 발열 여유, 아래 분홍 = lowMemory). 휠로 확대 · 축소, 끌어서 이동. 빨간 띠는 히치(누르면 상세), 파란 선은 수동 저장, 회색은 일시정지 |
 | 히치 | 그룹마다 청크 메타(끝난 이유 · 누락), 프레임 그래프, 스크린샷, 열린 스코프, 그 구간 이벤트 |
 | 수동 저장 | 메모 · 담긴 초 · 상태(accepted → written), 프레임 그래프, 그 구간 이벤트 |
+| Census | 조사 목록. 고르면 같은 라벨의 바로 앞 조사(또는 고른 조사)와 비교: 객체 수 · 메모리 증감, 추적 타입별 개수 · 크기, 늘어난 이름(누수 후보) · 줄어든 이름, 전체 타입 개수 증감 |
 | 이벤트 | 종류 필터 · 찾기. → 를 누르면 타임라인에서 그 시각을 봅니다 |
 
 - 창 위 배너: 비정상 종료(`backgroundEnd` · `foregroundAbnormal` · lock 남음), 쓰기 오류, 저장 한도, 누락, 손상 줄.
@@ -198,6 +231,7 @@ Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은
 - 기록 길이는 세션 시작부터 마지막 기록까지입니다. 일시정지 구간은 `pause` · `resume` 이벤트로 그립니다 (런타임은 일시정지 중 1초 요약을 쓰지 않음). 재개 기록 없이 끝난 일시정지는 마지막으로 알 수 있는 시각까지로 셉니다.
 - 헤더에서 열리지 않은 카운터(CPU 렌더 · Draw Calls 등)는 "측정 안 됨"으로 보입니다. 세션 평균은 초별 평균을 프레임 수로 가중한 값이라, 일부 초만 값이 없으면 낮게 나올 수 있습니다.
 - 세션 1% low는 근사입니다. 전 해상도 프레임은 히치 · 수동 저장 구간에만 있으므로, 초마다 가장 느린 프레임의 느린 쪽 k개를 평균합니다. 한 초에 느린 프레임이 몰리면 실제보다 작게 나옵니다.
+- Census 비교의 크기 합은 공유 에셋이 여러 이름에 겹칠 수 있는 참고치입니다. 세션 총메모리로 보지 마세요. "경계"는 한쪽 조사에서 상위 K 잘림 기준 이하라, 실제로는 그쪽에도 있었을 수 있는 이름입니다.
 - 스크린샷은 히치 **감지 직후** 프레임입니다. 줄 순서는 파일 머리의 `graphicsUVStartsAtTop`으로 정합니다. 1(D3D12 에디터에서 확인)이면 위 → 아래, 0이면 아래 → 위로 보고 뒤집습니다. GLES · Vulkan 기기에서는 아직 방향을 확인하지 않았습니다.
 
 ---
@@ -208,10 +242,11 @@ Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은
 
 | 단추 | 결과 |
 |---|---|
-| report.md 저장 | `report.md` — 사람 · AI가 이 파일 하나만 받아도 읽히게 지표마다 단위 · 표본 수 · 한계를 적은 요약 (개요 · 누락 · 프레임 · 메모리 · 주요 히치 · 수동 저장 · 씬 · 로그) |
+| report.md 저장 | `report.md` — 사람 · AI가 이 파일 하나만 받아도 읽히게 지표마다 단위 · 표본 수 · 한계를 적은 요약 (개요 · 누락 · 프레임 · 메모리 · 기기 신호 · 인구 조사 증감 · 주요 히치 · 수동 저장 · 씬 · 로그) |
 | AI용 복사 | report.md를 저장하고 본문(경계 표시 안)과 스크린샷 경로(세션 폴더 기준)를 클립보드에 넣습니다 (웹 AI에는 그림을 따로 첨부) |
-| HTML 저장 | `report.html` — 외부 파일 · 네트워크 없는 한 장. 타임라인 · 히치(펼치면 그래프 · 스크린샷) · 수동 저장 · 이벤트 표 |
+| HTML 저장 | `report.html` — 외부 파일 · 네트워크 없는 한 장. 타임라인(기기 신호 줄 포함) · 히치(펼치면 그래프 · 스크린샷) · 수동 저장 · 인구 조사 · 이벤트 표 |
 
+- report.md · HTML의 인구 조사 비교는 라벨마다 첫 조사 → 마지막 조사입니다 (그 사이 계속 늘어난 것). 바로 앞 조사와의 비교는 뷰어 Census 탭에서 봅니다.
 - HTML 상한: 이벤트 10,000건, 스크린샷 30장, 전체 약 32MB. 넘은 것은 맨 위에 생략 개수 · 시간 범위를 적습니다.
   - 이벤트는 오류 · 수동 저장 · 히치 · 씬 · 녹화기 상태 → 히치 · 수동 저장 구간 안 → 나머지 순으로, 각각 끝쪽(새것)부터 남깁니다.
   - 1초 요약 · 이벤트 · 히치 / 수동 저장 메타는 늘 넣습니다. 이것만으로 32MB를 넘으면 프레임 · 스크린샷을 넣지 않고 맨 위에 알립니다.
@@ -242,7 +277,11 @@ Package Manager의 HB_PerfTools 항목에서 **Samples > Perf Cheat**를 Import�
 | Hitch Pre / Post / Max Chunk Seconds | 5 / 3 / 30 | 히치 앞 · 뒤 · 청크 최대 길이 |
 | Capture Hitch Screenshot | 켬 | 히치 스크린샷 |
 | Screenshot Long Edge / Cooldown / Max Per Session | 480 / 3초 / 30 | |
-| Census … | | 3단계 |
+| Auto Census On Scene Change | 켬 | 씬 전환 뒤 자동 인구 조사 |
+| Census Delay Seconds | 3 | 마지막 씬 이벤트부터 이만큼 지난 뒤 조사 (앱이 앞에 있는 시간) |
+| Census Gc Collect Before | 끔 | 조사 전에 `GC.Collect()` (정확하지만 그 순간 끊김) |
+| Census Top K Per Type | 200 | 추적 타입마다 남기는 이름 수 (나머지는 개수 · 합계만) |
+| Census Tracked Types | Texture2D · RenderTexture · Mesh · AudioClip · Material · Shader · AnimationClip · AssetBundle | 이름 · 크기를 볼 타입 (짧은 이름 또는 전체 이름, 하위 타입 포함) |
 | Record HLog Warnings And Errors | 켬 | HLog 경고 이상을 이벤트로 |
 | Export Android Trace | 켬 | ATrace 내보내기 |
 | Max Sessions / Max Storage MB | 20 / 200 | 보관 세션 수 · 저장 한도 (큰 파일 · 1초 기록 각각) |
@@ -251,4 +290,4 @@ Package Manager의 HB_PerfTools 항목에서 **Samples > Perf Cheat**를 Import�
 
 ## 시험
 
-`Tests/EditMode`(링 · 히치 · 1% low · 일시정지 시계 · 청크 · 큐 · 스코프 · 쓰기 · 복구 · 빌드 처리 · Play Mode 재진입 · 뷰어 읽기 · adb 출력 해석 · HTML · report.md · 스크린샷 변환)와 `Tests/PlayMode`(실제 프레임 루프)가 있습니다. 소비 프로젝트에서 돌리려면 `manifest.json`의 `testables`에 `com.hb.perftools`를 넣고 `HB_PERF`를 켭니다.
+`Tests/EditMode`(링 · 히치 · 1% low · 일시정지 시계 · 청크 · 큐 · 스코프 · 쓰기 · 복구 · 빌드 처리 · Play Mode 재진입 · 뷰어 읽기 · adb 출력 해석 · HTML · report.md · 스크린샷 변환 · 인구 조사 파일 · 비교 · 기기 신호 폴링)와 `Tests/PlayMode`(실제 프레임 루프 · 씬 전환 자동 인구 조사)가 있습니다. Android 신호 호출 자체는 기기에서만 확인됩니다. 소비 프로젝트에서 돌리려면 `manifest.json`의 `testables`에 `com.hb.perftools`를 넣고 `HB_PERF`를 켭니다.
