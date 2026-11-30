@@ -24,6 +24,8 @@ namespace HB.Perf
         public int CarriedOverEvents;
         /// <summary>쓰기 스레드가 채운다: 직전 저널 flush와의 간격</summary>
         public float FlushLagMs;
+        /// <summary>닫을 때의 기기 신호 마지막 값 (녹화 코어가 채운다)</summary>
+        public DeviceSignalValues Signals;
     }
 
     /// <summary>

@@ -20,9 +20,10 @@ namespace HB.Perf.Editor
 #endif
     internal sealed partial class PerfViewerWindow : EditorWindow
     {
-        private enum Tab { Overview, Timeline, Hitches, Manual, Events }
+        // 직렬화되는 값이라 새 탭은 끝에 붙인다
+        private enum Tab { Overview, Timeline, Hitches, Manual, Events, Census }
 
-        private enum EventFilter { All, Errors, Warnings, Scenes, MarksScopes, HitchSave, Recorder }
+        private enum EventFilter { All, Errors, Warnings, Scenes, MarksScopes, HitchSave, MemorySignals, Recorder }
 
         private struct SessionItem
         {
@@ -39,6 +40,7 @@ namespace HB.Perf.Editor
         private readonly List<SessionItem> m_Sessions = new List<SessionItem>();
         private PerfSessionData m_Data;
         private PerfSessionStats m_Stats;
+        private PerfSignalStats m_SignalStats;
         private Vector2 m_ListScroll, m_ContentScroll, m_EventScroll;
         private string m_Status;
         private readonly PerfGraph m_Graph = new PerfGraph();
@@ -117,7 +119,10 @@ namespace HB.Perf.Editor
             // adb 가져오기 밖으로 들어온 세션(직접 복사 · 이 PC 녹화)도 [AI용 복사]가 PNG를 가리키게 없는 PNG를 만든다
             PerfScreenshotConverter.ConvertSession(dir, m_Data.Warnings);
             m_Stats = PerfSessionStats.Compute(m_Data);
+            m_SignalStats = PerfSignalStats.Compute(m_Data);
+            m_SignalRows = m_SignalStats.Rows();
             m_Pauses = m_Data.PauseIntervals();
+            ResetCensusSelection();
             BuildBanners();
             m_SelectedDir = dir;
             m_FilteredEvents = null;
@@ -245,10 +250,10 @@ namespace HB.Perf.Editor
         private void DrawSession()
         {
             DrawBanners();
-            int hitches = m_Data.HitchGroups.Count, manual = m_Data.ManualSaves.Count, events = m_Data.Events.Count;
+            int hitches = m_Data.HitchGroups.Count, manual = m_Data.ManualSaves.Count, census = m_Data.Censuses.Count, events = m_Data.Events.Count;
             var tab = (Tab)GUILayout.Toolbar((int)m_Tab, new[]
             {
-                "개요", "타임라인", $"히치 ({hitches})", $"수동 저장 ({manual})", $"이벤트 ({events})"
+                "개요", "타임라인", $"히치 ({hitches})", $"수동 저장 ({manual})", $"이벤트 ({events})", $"Census ({census})"
             });
             if (tab != m_Tab)
             {
@@ -265,6 +270,7 @@ namespace HB.Perf.Editor
                 case Tab.Timeline: DrawTimeline(); break;
                 case Tab.Hitches: DrawHitches(); break;
                 case Tab.Manual: DrawManualSaves(); break;
+                case Tab.Census: DrawCensus(); break;
                 case Tab.Events: DrawEvents(); break;
             }
             DrawExportBar();
@@ -342,7 +348,10 @@ namespace HB.Perf.Editor
                     Row("CPU · 메모리", $"{h.device.processor} ×{h.device.processorCount} · {h.device.systemMemoryMB} MB");
                 }
                 if (h.features != null)
-                    Row("기능", $"ATrace {h.features.androidTrace} · 스크린샷 {h.features.screenshot} · 발열 {h.features.thermal} · Census {h.features.census}");
+                {
+                    Row("기능", $"ATrace {h.features.androidTrace} · 스크린샷 {h.features.screenshot} · Census {h.features.census}");
+                    Row("기기 신호", $"발열 {h.features.thermal ?? "-"} · 발열 여유 {h.features.thermalHeadroom ?? "-"} · 메모리 {h.features.memorySignals ?? "-"} · 배터리 {h.features.battery ?? "-"}");
+                }
                 if (h.counters != null && h.counters.Length > 0)
                 {
                     var invalid = h.counters.Where(c => !c.valid).Select(c => c.name).ToArray();
@@ -369,6 +378,8 @@ namespace HB.Perf.Editor
             Row("Total Used", $"{Mb(s.TotalMemFirst)} → {Mb(s.TotalMemLast)}, 최대 {Mb(s.TotalMemMax)}");
             Row("GC Used", $"{Mb(s.GcUsedFirst)} → {Mb(s.GcUsedLast)}, 최대 {Mb(s.GcUsedMax)}");
             Row("GC 수거", $"{s.GcCollects} 회 · {Ms(s.GcCollectMs)}");
+
+            DrawSignalOverview();
 
             EditorGUILayout.Space(6);
             EditorGUILayout.HelpBox(
@@ -401,13 +412,17 @@ namespace HB.Perf.Editor
             EditorGUILayout.EndHorizontal();
             EditorGUILayout.LabelField("휠: 확대 · 축소, 끌기: 이동, 빨간 띠 클릭: 히치 상세. X축은 세션 시작부터의 시간(RawMs, 일시정지 포함).", EditorStyles.miniLabel);
 
-            Rect area = GUILayoutUtility.GetRect(100, RowHeight * 3 + EventLaneHeight + 8, GUILayout.ExpandWidth(true));
+            bool signals = m_SignalStats.AnyThermal || m_SignalStats.AnyHeadroom || m_SignalStats.AnyMemory;
+            int rows = signals ? 4 : 3;
+            Rect area = GUILayoutUtility.GetRect(100, RowHeight * rows + EventLaneHeight + 8, GUILayout.ExpandWidth(true));
             var frameRow = new Rect(area.x, area.y, area.width, RowHeight);
             var gpuRow = new Rect(area.x, frameRow.yMax + 2, area.width, RowHeight - 2);
             var memRow = new Rect(area.x, gpuRow.yMax + 2, area.width, RowHeight - 2);
-            var lane = new Rect(area.x, memRow.yMax + 4, area.width, EventLaneHeight);
+            var signalRow = signals ? new Rect(area.x, memRow.yMax + 2, area.width, RowHeight - 2) : new Rect(area.x, memRow.yMax, area.width, 0);
+            var lane = new Rect(area.x, (signals ? signalRow.yMax : memRow.yMax) + 4, area.width, EventLaneHeight);
             HandleTimelineInput(area, fullStart, fullEnd);
             DrawTimelineRows(frameRow, gpuRow, memRow, lane);
+            if (signals) DrawSignalRow(signalRow);
             DrawHoverInfo(area);
         }
 
@@ -528,6 +543,10 @@ namespace HB.Perf.Editor
                 case "scene": return new Color(0.4f, 1f, 0.5f, 1f);
                 case "hitch_chunk": return new Color(1f, 0.45f, 0.3f, 1f);
                 case "manual_save": return new Color(0.35f, 0.6f, 1f, 1f);
+                case "census":
+                case "census_skipped_busy": return new Color(0.3f, 0.9f, 0.9f, 1f);
+                case "signal_state":
+                case "low_memory": return new Color(1f, 0.6f, 0.2f, 1f);
                 case "mark":
                 case "scope_begin":
                 case "scope_end": return new Color(0.8f, 0.8f, 0.8f, 0.6f);
@@ -546,7 +565,8 @@ namespace HB.Perf.Editor
                 {
                     var r = sums[i];
                     text = $"{Sec(m_HoverT)}  ·  {r.n} 프레임, 평균 {Ms(r.wallAvg)}, 최대 {Ms(r.wallMax)}, 1% low {Ms(r.p1LowMs)}" +
-                           (r.gpuValidN > 0 ? $", GPU {Ms(r.gpuAvg)}" : "") + $", Resident {Mb(r.resident)}, 히치 {r.hitchN}" + (r.paused ? " (여기서 일시정지에 들어감)" : "");
+                           (r.gpuValidN > 0 ? $", GPU {Ms(r.gpuAvg)}" : "") + $", Resident {Mb(r.resident)}, 히치 {r.hitchN}" + SignalHoverText(r) +
+                           (r.paused ? " (여기서 일시정지에 들어감)" : "");
                 }
                 else text = Sec(m_HoverT);
 
@@ -567,7 +587,7 @@ namespace HB.Perf.Editor
         {
             EditorGUILayout.BeginHorizontal();
             m_EventFilter = (EventFilter)EditorGUILayout.Popup((int)m_EventFilter,
-                new[] { "전체", "오류", "경고", "씬", "Mark · 스코프", "히치 · 수동 저장", "녹화기 상태" }, GUILayout.Width(130));
+                new[] { "전체", "오류", "경고", "씬", "Mark · 스코프", "히치 · 수동 저장", "Census · 기기 신호", "녹화기 상태" }, GUILayout.Width(130));
             m_EventSearch = EditorGUILayout.TextField(m_EventSearch, EditorStyles.toolbarSearchField);
             EditorGUILayout.EndHorizontal();
 
@@ -640,6 +660,7 @@ namespace HB.Perf.Editor
                 case EventFilter.Scenes: return e.kind == "scene";
                 case EventFilter.MarksScopes: return e.kind == "mark" || e.kind.StartsWith("scope_", StringComparison.Ordinal);
                 case EventFilter.HitchSave: return e.kind == "hitch_chunk" || e.kind == "manual_save" || e.kind == "screenshot";
+                case EventFilter.MemorySignals: return e.kind == "census" || e.kind == "census_skipped_busy" || e.kind == "signal_state" || e.kind == "low_memory";
                 case EventFilter.Recorder:
                     return e.kind == "drop_notice" || e.kind == "writer_lag" || e.kind == "storage_limit" || e.kind == "write_error" ||
                            e.kind == "pause" || e.kind == "resume" || e.kind == "session_end" || e.kind == "previous_abnormal_exit" || e.kind == "api_wrong_thread";

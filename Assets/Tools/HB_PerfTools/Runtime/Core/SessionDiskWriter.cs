@@ -17,6 +17,7 @@ namespace HB.Perf
         HitchChunk,
         Manual,
         Screenshot,
+        Census,
         Header,
         Count
     }
@@ -35,7 +36,7 @@ namespace HB.Perf
 #if UNITY_AUTOSTATICS_CLEANUP_ANALYSIS_ENABLED || UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
 #endif
-    internal sealed class SessionDiskWriter : IRecorderOutput
+    internal sealed class SessionDiskWriter : IRecorderOutput, ICensusOutput
     {
         public const int ChunkChars = 256 * 1024;
         public const int FailuresToDisable = 3;
@@ -45,7 +46,8 @@ namespace HB.Perf
         private enum ControlType : byte
         {
             Snapshot,
-            Screenshot
+            Screenshot,
+            Census
         }
 
         private struct ControlItem
@@ -101,6 +103,7 @@ namespace HB.Perf
         private string m_PreviousAbnormalKind;
         private byte[] m_Rgb;
         private bool m_InBigWrite;
+        private CensusFileBuilder m_CensusBuilder;
 
         // 시험용 (internal)
         /// <summary>true를 돌려주면 그 쓰기에서 IOException을 던진다.</summary>
@@ -171,6 +174,8 @@ namespace HB.Perf
 
         public void SubmitScreenshot(ScreenshotBuffer buffer) => SubmitControl(ControlType.Screenshot, buffer);
 
+        public void SubmitCensus(CensusResult result) => SubmitControl(ControlType.Census, result);
+
         private void SubmitControl(ControlType type, object payload)
         {
             if (m_Dead)
@@ -180,7 +185,7 @@ namespace HB.Perf
             }
             lock (m_Gate)
             {
-                // 칸 수(히치 2 · 수동 1 · 스크린샷 1)가 정해져 있어 넘치지 않는다
+                // 칸 수(히치 2 · 수동 1 · 스크린샷 1 · Census 1)가 정해져 있어 넘치지 않는다
                 m_Control[(m_ControlHead + m_ControlCount) % ControlCapacity] = new ControlItem { Type = type, Payload = payload };
                 m_ControlCount++;
             }
@@ -288,6 +293,7 @@ namespace HB.Perf
         {
             if (item.Payload is FrameSnapshot s) s.Release();
             else if (item.Payload is ScreenshotBuffer sb) sb.Release();
+            else if (item.Payload is CensusResult c) c.Release();
         }
 
         // ---- 시작 ----
@@ -750,6 +756,17 @@ namespace HB.Perf
                 .Field("carriedOverEvents", d.CarriedOverEvents)
                 .Field("flushLagMs", d.FlushLagMs, 1)
                 .Field("paused", d.Paused);
+            // 기기 신호 (-1 = 값 없음)
+            ref var g = ref d.Signals;
+            j.Field("thermalStatus", g.ThermalStatus)
+                .Field("headroom", g.Headroom)
+                .Field("availMem", g.AvailMem)
+                .Field("memThreshold", g.MemThreshold)
+                .Field("lowMemory", g.LowMemory)
+                .Field("trimLevel", g.TrimLevel)
+                .Field("importance", g.Importance)
+                .Field("battery", g.Battery)
+                .Field("batteryStatus", g.BatteryStatus);
             AppendDropped(j, "dropped", dropped);
             j.EndObject().EndLine();
         }
@@ -824,6 +841,7 @@ namespace HB.Perf
             {
                 if (item.Payload is FrameSnapshot snapshot) WriteSnapshot(snapshot);
                 else if (item.Payload is ScreenshotBuffer shot) WriteScreenshot(shot);
+                else if (item.Payload is CensusResult census) WriteCensus(census);
             }
             finally
             {
@@ -1030,6 +1048,51 @@ namespace HB.Perf
                 m_InBigWrite = false;
                 TryDelete(tmp);
                 OnWriteFailure(WriteKind.Screenshot, e);
+            }
+        }
+
+        /// <summary>census/&lt;seq&gt;.json — 256KB 조각마다 대기 중인 저널을 먼저 쓴다.</summary>
+        private void WriteCensus(CensusResult r)
+        {
+            if (!BigWriteAllowed(WriteKind.Census, out string reason))
+            {
+                WriteWriterEvent(PerfEventKind.Census, r.Label, "skipped:" + reason, r.Seq);
+                return;
+            }
+
+            string folder = Path.Combine(m_SessionDir, SessionSchema.CensusFolder);
+            string path = Path.Combine(folder, SessionSchema.CensusFileName(r.Seq));
+            string tmp = path + SessionSchema.TempSuffix;
+            try
+            {
+                CheckInjected(WriteKind.Census);
+                Directory.CreateDirectory(folder);
+                if (m_CensusBuilder == null) m_CensusBuilder = new CensusFileBuilder();
+                m_InBigWrite = true;
+                using (var w = new StreamWriter(tmp, false, s_Utf8, 64 * 1024))
+                {
+                    var j = m_Json;
+                    j.Clear();
+                    m_CensusBuilder.Write(j, r, ChunkChars, chunk =>
+                    {
+                        WriteCounted(chunk, w, true);
+                        if (SlowChunkMs > 0) Thread.Sleep(SlowChunkMs);
+                        CheckInjected(WriteKind.Census);
+                        WritePendingJournal();
+                    });
+                    WriteCounted(j, w, true);
+                }
+                m_InBigWrite = false;
+                ReplaceFile(tmp, path);
+                OnWriteSuccess(WriteKind.Census);
+            }
+            catch (Exception e)
+            {
+                m_InBigWrite = false;
+                m_Json.Clear();
+                TryDelete(tmp);
+                OnWriteFailure(WriteKind.Census, e);
+                WriteWriterEvent(PerfEventKind.Census, r.Label, "failed:" + e.GetType().Name, r.Seq);
             }
         }
 

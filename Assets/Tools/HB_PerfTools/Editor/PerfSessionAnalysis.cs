@@ -177,6 +177,7 @@ namespace HB.Perf.Editor
                 case "pause":
                 case "resume":
                 case "low_memory":
+                case "signal_state":
                 case "drop_notice":
                 case "storage_limit":
                 case "writer_lag":
@@ -217,7 +218,25 @@ namespace HB.Perf.Editor
                 case "session_end": return I($"세션 종료 (열린 스코프 {e.value:0})");
                 case "api_wrong_thread": return I($"메인 스레드가 아닌 곳에서 {e.text} 호출 — 무시");
                 case "low_memory": return "Application.lowMemory";
+                case "census":
+                    return e.text2 != null && e.text2.Contains(":")
+                        ? I($"인구 조사 #{e.value:0} {e.text2}: {e.text}")
+                        : I($"인구 조사 #{e.value:0} ({e.text2}): {e.text}");
+                case "census_skipped_busy": return I($"인구 조사 건너뜀 — 앞 결과를 아직 쓰는 중 ({e.text2}): {e.text}");
+                case "signal_state": return DescribeSignal(e);
                 default: return e.text ?? e.kind;
+            }
+        }
+
+        private static string DescribeSignal(PerfEventRecord e)
+        {
+            switch (e.text)
+            {
+                case "thermal": return "발열 상태 → " + e.text2;
+                case "headroom": return e.text2 == "disabled:nan" ? I($"발열 여유 NaN {e.value:0}번 연속 — 세션 동안 중단") : I($"발열 여유 {e.text2} ({e.value:0}번째 연속)");
+                case "lowMemory": return I($"시스템 메모리 부족 {e.text2} (availMem {e.value / (1024 * 1024):0} MB)");
+                case "trim": return "onTrimMemory 수준 → " + e.text2;
+                default: return I($"{e.text}: {e.text2}");
             }
         }
 

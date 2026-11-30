@@ -66,6 +66,8 @@ namespace HB.Perf.Editor
 
         public static string Build(PerfSessionData d, PerfSessionStats s)
         {
+            // census는 지연 읽기 — 읽기 경고가 '누락 · 오류' 절에 나오도록 먼저 읽어 둔다
+            foreach (var c in d.Censuses) c.Load(d.Warnings);
             var sb = new StringBuilder();
             var h = d.Header;
             string version = h?.packageVersion ?? "?";
@@ -74,7 +76,7 @@ namespace HB.Perf.Editor
             sb.AppendLine();
             sb.AppendLine($"> HB_PerfTools {Text(version)}가 실행 중 늘 켜 두고 녹화한 세션(블랙박스)을 요약한 리포트다. 시간은 ms(밀리초), 메모리는 MB(1024²바이트), 시각은 세션 시작부터의 초.");
             sb.AppendLine("> 수치는 1초 요약(summary_1s.ndjson)에서 냈다. 전 해상도 프레임은 히치 · 수동 저장 구간 파일에만 있다.");
-            sb.AppendLine("> 읽는 순서: ① 종료 상태 · 누락 ② 프레임 시간 · 1% low ③ 주요 히치와 그때 이벤트 ④ 메모리 추세 ⑤ 맨 아래 '참고 · 한계'.");
+            sb.AppendLine("> 읽는 순서: ① 종료 상태 · 누락 ② 프레임 시간 · 1% low ③ 주요 히치와 그때 이벤트 ④ 메모리 추세 · 기기 신호 · 인구 조사 증감 ⑤ 맨 아래 '참고 · 한계'.");
             sb.AppendLine();
 
             // 개요
@@ -115,7 +117,10 @@ namespace HB.Perf.Editor
                     rows.Add(new[] { "측정 안 된 카운터", invalid.Length == 0 ? "없음" : string.Join(", ", invalid) });
                 }
                 if (h.features != null)
-                    rows.Add(new[] { "기능", $"ATrace {h.features.androidTrace} · 스크린샷 {h.features.screenshot}" });
+                {
+                    rows.Add(new[] { "기능", $"ATrace {h.features.androidTrace} · 스크린샷 {h.features.screenshot} · Census {h.features.census ?? "-"}" });
+                    rows.Add(new[] { "기기 신호", $"발열 {h.features.thermal ?? "-"} · 발열 여유 {h.features.thermalHeadroom ?? "-"} · 메모리 {h.features.memorySignals ?? "-"} · 배터리 {h.features.battery ?? "-"}" });
+                }
             }
             if (rows.Count == 0) sb.AppendLine("(header.json 없음)").AppendLine();
             else Table(sb, new[] { "항목", "값" }, rows);
@@ -163,6 +168,8 @@ namespace HB.Perf.Editor
                 new[] { "GC Used", Mb(s.GcUsedFirst), Mb(s.GcUsedLast), Mb(s.GcUsedMax) },
             });
 
+            WriteSignals(sb, d);
+            WriteCensus(sb, d);
             WriteHitches(sb, d);
             WriteManual(sb, d);
             WriteScenes(sb, d);
@@ -189,7 +196,65 @@ namespace HB.Perf.Editor
             sb.AppendLine("- 시각은 세션 시작부터의 단조 시계(일시정지 시간 포함)다. 히치 앞뒤 · 1초 버킷은 일시정지를 뺀 활성 시간으로 셌다.");
             sb.AppendLine("- 강제 종료 · 크래시면 마지막 flush(최대 약 1초 전)까지만 남는다. 메모리에만 있던 최근 60초 전 해상도 프레임은 복구되지 않는다.");
             sb.AppendLine("- 스냅샷(히치 · 수동 저장) 파일에는 이벤트가 없다. 이 리포트의 '그때 이벤트'는 events.ndjson을 같은 시간 축으로 맞춘 것이다.");
+            sb.AppendLine("- 인구 조사(Census)의 크기는 `Profiler.GetRuntimeMemorySizeLong`이다. 공유 에셋이 여러 이름에 겹칠 수 있어 합은 참고치이고 세션 총메모리가 아니다. 크기가 전부 0인 타입은 '크기 없음'으로 개수만 비교했다.");
+            sb.AppendLine("- 인구 조사는 타입마다 상위 K개 이름만 남긴다. '경계'는 한쪽 조사에서 잘림 기준 이하라 실제로는 그쪽에도 있었을 수 있는 이름이다. 자동 조사는 마지막 씬 이벤트부터 지연 시간 뒤에 잡았다 (씬이 안정됐는지는 보지 않는다).");
+            sb.AppendLine("- 기기 신호(발열 · 메모리 · 배터리)는 주기 폴링의 마지막 값이다 (발열 여유 10초 · 메모리 5초 · 배터리 10초, 발열 상태는 변화 리스너). -1 · 빈 칸은 값 없음 · 미지원이다.");
             return sb.ToString();
+        }
+
+        private static void WriteSignals(StringBuilder sb, PerfSessionData d)
+        {
+            var g = PerfSignalStats.Compute(d);
+            // 요약에 값이 없어도(신호가 꺼짐 · 미지원) 변화 · 중단 이벤트는 남긴다
+            // 발열 변화를 먼저 (lowMemory · trim은 5초 폴링마다 바뀔 수 있어 금방 찬다), 넘으면 "외 N건"
+            var all = d.EventsByTime.Where(e => e.kind == "signal_state" || e.kind == "low_memory").ToList();
+            var changes = all.Where(e => e.text == "thermal").Concat(all.Where(e => e.text != "thermal")).Take(SignalChangeRows)
+                .OrderBy(e => e.raw).ToList();
+            if (!g.Any && changes.Count == 0) return;
+            sb.AppendLine("## 기기 신호");
+            sb.AppendLine();
+            if (g.Any) Table(sb, new[] { "항목", "값" }, g.Rows());
+            if (changes.Count > 0)
+            {
+                Table(sb, new[] { "시각", "변화" }, changes.Select(e => new[] { Sec(e.raw), PerfEventInfo.Describe(e) }).ToList());
+                if (all.Count > changes.Count) sb.AppendLine($"- … 외 {all.Count - changes.Count}건 (발열 변화를 먼저 넣음, 전체는 events.ndjson의 signal_state)").AppendLine();
+            }
+        }
+
+        private const int SignalChangeRows = 30;
+
+        private const int CensusRows = 15;
+        private const int CensusRowsPerType = 5;
+
+        private static void WriteCensus(StringBuilder sb, PerfSessionData d)
+        {
+            if (d.Censuses.Count == 0) return;
+            sb.AppendLine("## 메모리 인구 조사 (Census) 증감");
+            sb.AppendLine();
+            Table(sb, PerfCensusReport.ListHead, PerfCensusReport.ListRows(d));
+
+            foreach (var pair in PerfCensusDiff.FirstToLastByLabel(d))
+            {
+                var diff = pair.Value;
+                sb.AppendLine("### " + Text(PerfCensusReport.DiffTitle(pair.Key, diff)));
+                sb.AppendLine();
+                Table(sb, new[] { "항목", "증감" }, PerfCensusReport.SummaryRows(diff));
+
+                var increased = PerfCensusReport.IncreasedRows(diff, CensusRowsPerType);
+                if (increased.Count > 0)
+                {
+                    sb.AppendLine($"늘어난 이름 (누수 후보, 추적 타입마다 크기 · 개수 변화가 큰 순 상위 {CensusRowsPerType} — {increased.Count} / {diff.Increased.Count}):");
+                    sb.AppendLine();
+                    Table(sb, PerfCensusReport.IncreasedHead, increased);
+                }
+                var types = PerfCensusReport.TypeRows(diff, CensusRows);
+                if (types.Count > 0)
+                {
+                    sb.AppendLine("늘어난 타입 (전체 객체, 개수):");
+                    sb.AppendLine();
+                    Table(sb, new[] { "타입", "개수" }, types);
+                }
+            }
         }
 
         private static string ExitText(PerfSessionData d)

@@ -32,7 +32,7 @@ namespace HB.Perf
 #endif
     internal static class PerfSession
     {
-        public const string PackageVersion = "0.2.0";
+        public const string PackageVersion = "1.0.0";
         public const int StopJoinTimeoutMs = 1000;
 
         private static PerfSessionRuntime s_Current;
@@ -251,6 +251,9 @@ namespace HB.Perf
         private readonly ProfilerRecorder[] m_Recorders = new ProfilerRecorder[s_Counters.Length];
         private readonly OpenScope[] m_OpenScopes = new OpenScope[FrameSnapshot.MaxOpenScopes];
         private readonly PerfScreenshot m_Screenshot;
+        private readonly PerfCensus m_Census;
+        private readonly IDeviceSignalSource m_SignalSource;
+        private readonly PerfDeviceSignals m_Signals;
         private readonly PlayerLoopSystem.UpdateFunction m_Step;
         private readonly Func<int> m_FrameIndexForCapture;
         private readonly int m_SdkInt;
@@ -273,6 +276,7 @@ namespace HB.Perf
             PerfAndroidTrace.Initialize(settings.ExportAndroidTrace, m_SdkInt);
 
             OpenRecorders();
+            m_SignalSource = PerfDeviceSignals.CreateSource(m_SdkInt);
             string sessionName = SessionDiskWriter.NewSessionName(DateTime.Now);
             m_Writer = new SessionDiskWriter(root, sessionName, BuildHeaderBody(sessionName), settings.MaxSessions,
                 (long)settings.MaxStorageMB * 1024 * 1024, m_Clock, m_Queue);
@@ -280,6 +284,8 @@ namespace HB.Perf
             m_FrameIndexForCapture = FrameIndexForCapture;
             m_Screenshot = new PerfScreenshot(settings, m_Recorder, m_Writer, generation, m_FrameIndexForCapture);
             m_Recorder.HitchGroupStarted = OnHitchGroupStarted;
+            m_Census = new PerfCensus(settings, m_Recorder, m_Clock, m_Writer);
+            m_Signals = new PerfDeviceSignals(m_SignalSource, m_Recorder);
             Info = new PerfSessionInfo { Settings = settings, SessionDir = m_Writer.SessionDir, Generation = generation };
             m_Backend = new PerfBackend(this);
             m_Step = Tick;
@@ -289,6 +295,8 @@ namespace HB.Perf
         public PerfBackend Backend => m_Backend;
         public PerfRecorder Recorder => m_Recorder;
         public SessionDiskWriter Writer => m_Writer;
+        internal PerfCensus Census => m_Census;
+        internal PerfDeviceSignals Signals => m_Signals;
         public PerfEventQueue Queue => m_Queue;
         public PerfClock Clock => m_Clock;
         public int Generation => m_Generation;
@@ -329,6 +337,14 @@ namespace HB.Perf
             ReadCounters(ref s);
             m_Recorder.OnFrame(ref s);
             m_LastSampledUnityFrame = Time.frameCount;
+            AfterFrame(s.ActiveMs);
+        }
+
+        /// <summary>표본 뒤: Census 예약 확인 → 기기 신호 폴링. 조사 비용은 다음 표본에 SelfCostCensus로 붙는다.</summary>
+        private void AfterFrame(double activeMs)
+        {
+            m_Census.Tick(activeMs);
+            m_Signals.Tick(activeMs);
         }
 
         /// <summary>시험용: 원시 시각을 정해 한 프레임 넣는다 (카운터는 읽지 않음).</summary>
@@ -338,7 +354,13 @@ namespace HB.Perf
             FlushWrongThreadWarning();
             var s = new FrameSample { RawMs = rawMs, CpuMainMs = cpuMainMs, ValidMask = 1u << (int)PerfCounter.CpuMain };
             m_Recorder.OnFrame(ref s);
+            if (!m_Recorder.Paused) AfterFrame(s.ActiveMs);
         }
+
+        /// <summary>Perf.Census (메인 스레드).</summary>
+        internal void RunCensus(string label) => m_Census.Run(label, PerfCensus.TriggerManual);
+
+        private void OnSceneEventForCensus() => m_Census.OnSceneEvent(m_Clock.ToActive(m_Clock.RawNow()));
 
         private void ReadCounters(ref FrameSample s)
         {
@@ -437,17 +459,20 @@ namespace HB.Perf
             m_Recorder.AddEvent(PerfEventKind.Scene, scene.name, mode == LoadSceneMode.Additive ? "loaded_additive" : "loaded");
             m_Recorder.AddPendingFlags(PerfFrameFlags.SceneLoading);
             PerfAndroidTrace.Instant("HBPerf.Scene");
+            OnSceneEventForCensus();
         }
 
         private void OnSceneUnloaded(Scene scene)
         {
             m_Recorder.AddEvent(PerfEventKind.Scene, scene.name, "unloaded");
             m_Recorder.AddPendingFlags(PerfFrameFlags.SceneLoading);
+            OnSceneEventForCensus();
         }
 
         private void OnActiveSceneChanged(Scene previous, Scene next)
         {
             m_Recorder.AddEvent(PerfEventKind.Scene, next.name, "active");
+            OnSceneEventForCensus();
         }
 
         private void OnLowMemory() => m_Recorder.AddEvent(PerfEventKind.LowMemory, null);
@@ -520,6 +545,7 @@ namespace HB.Perf
                 m_Recorders[i] = default;
             }
             m_Screenshot.Dispose();
+            m_Signals.Dispose();
             if (m_HookObject != null)
             {
                 if (Application.isPlaying) Object.Destroy(m_HookObject);
@@ -618,9 +644,11 @@ namespace HB.Perf
             j.Field("androidTrace", PerfAndroidTrace.Status);
             j.Field("asyncGpuReadback", SystemInfo.supportsAsyncGPUReadback);
             j.Field("screenshot", PerfScreenshot.StatusFor(m_Settings));
-            j.Field("thermal", "not recorded (stage 3)");
-            j.Field("memorySignals", "not recorded (stage 3)");
-            j.Field("census", "not recorded (stage 3)");
+            j.Field("thermal", m_SignalSource.ThermalStatusText);
+            j.Field("thermalHeadroom", m_SignalSource.HeadroomStatusText);
+            j.Field("memorySignals", m_SignalSource.MemoryStatusText);
+            j.Field("battery", "enabled (SystemInfo)");
+            j.Field("census", PerfCensus.StatusFor(m_Settings));
             j.EndObject();
             j.EndObject();
 
@@ -713,7 +741,7 @@ namespace HB.Perf
                 m_Session.WarnWrongThread(nameof(Census));
                 return;
             }
-            // 인구 조사는 3단계에서 들어온다
+            m_Session.RunCensus(label);
         }
 
         public void SaveNow(string memo)
