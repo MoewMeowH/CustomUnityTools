@@ -75,6 +75,8 @@ namespace HB.UIResolution.Editor
 
         [Tooltip("레이아웃 JSON · 실행 기록 폴더 (프로젝트 루트 기준). 실행마다 하위 폴더가 생긴다.")]
         public string resultFolder = "UIResolutionResults";
+        [Tooltip("확인 상태(OK · 문제 · 메모) 폴더 (프로젝트 루트 기준). UI마다 JSON 하나 — git에 커밋한다.")]
+        public string reviewFolder = "UIResolutionReview";
         [Min(1)] public int settleFrames = 2;
         [Min(1)] public float displayTimeoutSeconds = 10f;
         [Min(1)] public float readyTimeoutSeconds = 10f;

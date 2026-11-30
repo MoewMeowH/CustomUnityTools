@@ -1,8 +1,8 @@
 {
   "name": "com.hb.uiresolution",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "HB_UIResolution",
-  "description": "Editor tool for checking uGUI at many portrait screens: in Play mode it switches the Device Simulator device or Game view size, opens each UI through a project hook, and saves a screenshot, a layout JSON and hints (TMP overflow, off screen, safe area) per screen. Supports opening a UI and then switching screens (foldables) and resuming a stopped run.",
+  "description": "Editor tool for checking uGUI at many portrait screens: in Play mode it switches the Device Simulator device or Game view size, opens each UI through a project hook, and saves a screenshot, a layout JSON and hints (TMP overflow, off screen, safe area) per screen. Supports opening a UI and then switching screens (foldables) and resuming a stopped run. A viewer window shows results as a grid, stores OK / problem / memo per UI in JSON files meant for git, keeps a previous OK when the layout fingerprint is unchanged, and exports problems to a self-contained HTML folder.",
   "unity": "6000.3",
   "dependencies": {
     "com.unity.ugui": "2.0.0"
