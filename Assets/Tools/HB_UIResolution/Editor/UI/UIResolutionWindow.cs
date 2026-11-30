@@ -7,7 +7,7 @@ using UnityEngine;
 namespace HB.UIResolution.Editor
 {
     /// <summary>
-    /// 찍기 창 (2a). Play 모드에서 게임에 들어간 뒤 [찍기]. 결과 보기 · 확인 상태 · HTML 내보내기는 2b.
+    /// 찍기 창. Play 모드에서 게임에 들어간 뒤 [찍기]. 결과 보기 · 확인 상태 · HTML 내보내기는 <see cref="UIResolutionViewerWindow"/>.
     /// 스크린샷 폴더(공유 폴더 등)는 PC마다 다르므로 EditorPrefs에 둔다.
     /// </summary>
     internal sealed class UIResolutionWindow : EditorWindow
@@ -138,8 +138,13 @@ namespace HB.UIResolution.Editor
                 EditorGUILayout.LabelField("진행", $"{run.Done}/{run.Total}  (찍음 {run.Captured} · 데이터 없음 {run.NoData} · 실패 {run.Failed} · 건너뜀 {run.Skipped})");
                 if (!string.IsNullOrEmpty(run.CurrentItemText))
                     EditorGUILayout.LabelField("지금", run.CurrentItemText);
-                if (GUILayout.Button("결과 폴더 열기"))
-                    EditorUtility.RevealInFinder(run.RunFolder);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (GUILayout.Button("결과 폴더 열기"))
+                        EditorUtility.RevealInFinder(run.RunFolder);
+                    if (GUILayout.Button("결과 보기"))
+                        UIResolutionViewerWindow.OpenRun(m_Profile, run.RunFolder);
+                }
                 m_Scroll = EditorGUILayout.BeginScrollView(m_Scroll, GUILayout.MinHeight(120));
                 for (int i = run.Log.Count - 1; i >= 0; i--)
                     EditorGUILayout.LabelField(run.Log[i], EditorStyles.wordWrappedMiniLabel);
