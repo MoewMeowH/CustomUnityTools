@@ -44,13 +44,12 @@
                     <ui:TextField name="searchField" placeholder-text="Search logs... (!keyword to exclude)" class="hb-search-field"/>
                     <ui:Button name="clearSearchBtn" text="X" class="hb-search-clear-btn"/>
                 </ui:VisualElement>
-                <ui:ScrollView name="tagScrollView" mode="Horizontal" class="hb-tag-scroll">
-                    <!-- 태그 버튼이 동적으로 생성됨 -->
-                </ui:ScrollView>
+                <!-- 태그 필터: 누르면 태그 목록(검색 · All / None · 체크)이 뜬다 -->
+                <ui:Button name="tagFilterBtn" text="Tags: All" class="hb-tag-btn hb-tag-filter-btn"/>
             </ui:VisualElement>
 
-            <!-- 로그 뷰어 -->
-            <ui:ScrollView name="logScrollView" class="hb-log-scroll"/>
+            <!-- 로그 뷰어: 보이는 줄만 만드는 가상화 목록 (줄 높이 고정) -->
+            <ui:ListView name="logListView" class="hb-log-scroll"/>
 
             <!-- Watch 뷰어 (기본 숨김) -->
             <ui:ScrollView name="watchScrollView" class="hb-watch-scroll hb-hidden"/>

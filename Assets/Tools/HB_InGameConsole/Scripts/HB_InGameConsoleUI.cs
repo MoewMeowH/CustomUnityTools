@@ -49,7 +49,8 @@ public class HB_InGameConsoleUI : MonoBehaviour
     private bool isProgrammaticScroll;
     private const float BottomTolerance = 2f;
 
-    private const int MaxUiLogCount = 1000;
+    // 로그 한 줄 높이 (USS 단위). 가상화 ListView는 고정 높이로 그린다 — USS .hb-log-row의 height와 같아야 한다
+    private const float LogRowHeight = 36f;
     private const int GraphSampleCount = 80;
 
 #if UNITY_6000_5_OR_NEWER
@@ -98,12 +99,21 @@ public class HB_InGameConsoleUI : MonoBehaviour
     private VisualElement subToolBar;
     private TextField searchField;
     private Button clearSearchBtn;
-    private ScrollView tagScrollView;
-    private Button tagAllButton;
-    private readonly Dictionary<string, Button> createdTagButtons = new Dictionary<string, Button>(StringComparer.OrdinalIgnoreCase);
+    // 태그 필터: 버튼 하나 + 누르면 콘솔 안에 뜨는 목록 (채널이 많아도 한 줄을 넘지 않게)
+    private Button tagFilterBtn;
+    private VisualElement tagPopup;
+    private TextField tagPopupSearch;
+    private ScrollView tagPopupList;
+    private string tagPopupQuery = string.Empty;
+    private Dictionary<string, int> tagPopupCounts;
+    private readonly List<string> tagPopupKeys = new List<string>();
+    private EventCallback<PointerDownEvent> onConsolePointerDown;
+    private EventCallback<ChangeEvent<string>> onTagSearchChanged;
 
     // ScrollViews & Detail Panel
-    private ScrollView logScrollView;
+    // 로그 목록: 보이는 줄만 만드는 가상화 ListView (itemsSource = logList.Visible)
+    private ListView logListView;
+    private ScrollView logListScroll;
     private ScrollView watchScrollView;
     private ScrollView settingsScrollView;
     private VisualElement detailPanel;
@@ -143,17 +153,16 @@ public class HB_InGameConsoleUI : MonoBehaviour
     private Label msLabel;
     private VisualElement fpsGraphCanvas;
 
-    // State & Caches
-    private LogFilter currentFilter = LogFilter.All;
-    private string currentTagFilter = string.Empty;
-    private string currentSearchQuery = string.Empty;
+    // 받은 로그 · 필터 · 보이는 목록. 개수 상한은 코어(HLogCore.MaxLogCount)와 같다
+    private readonly ConsoleLogList logList = new ConsoleLogList(HLogCore.DefaultMaxLogCount);
+    private HLogCore.LogEntry selectedEntry;
+    // 이번 프레임에 목록이 바뀌었는지 (로그가 한 프레임에 많이 와도 ListView 갱신은 Update에서 한 번)
+    private bool isLogListDirty;
+    // 상한으로 보이는 목록 앞에서 빠진 줄 수 (위를 보고 있을 때 화면이 밀리지 않게 스크롤을 그만큼 올린다)
+    private int removedFrontRows;
+    private readonly Dictionary<string, string> tagLabelCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-    // 오래된 행부터 지우므로 List.RemoveAt(0)의 배열 이동이 없는 Queue
-    private readonly Queue<VisualElement> createdLogRows = new Queue<VisualElement>();
-    private VisualElement lastLogRow;
-
-    // 콘솔이 닫혀 있는 동안은 UI를 만들지 않고 표시만 해 두었다가 열 때 반영한다.
-    // 한 번 만든 로그 행은 닫아도 유지한다 (자주 여닫으므로 다시 만드는 비용을 피함).
+    // 콘솔이 닫혀 있는 동안은 목록을 고치지 않고 표시만 해 두었다가 열 때 코어 기록으로 맞춘다.
     private bool hasEverOpened;
     private bool isLogsDirty;
     private bool isWatchesDirty;
@@ -163,14 +172,9 @@ public class HB_InGameConsoleUI : MonoBehaviour
     private int shownLogCount = -1;
     private int shownWatchCount = -1;
 
-    // 검색어는 바뀔 때 한 번만 해석한다 ("!단어"는 제외 검색)
-    private bool isExcludeSearch;
-    private string searchTerm = string.Empty;
-
     private Action<bool> onLogEnableChanged;
     private readonly Dictionary<string, (VisualElement row, Label valLabel, Label timeLabel)> watchRowMap =
         new Dictionary<string, (VisualElement row, Label valLabel, Label timeLabel)>(StringComparer.OrdinalIgnoreCase);
-    private VisualElement selectedRow;
 
     // Delegate caches for clean event unregistration
     private Action onLogsModeClicked;
@@ -192,6 +196,9 @@ public class HB_InGameConsoleUI : MonoBehaviour
     private float accumulatedDelta = 0f;
     private int accumulatedFrames = 0;
     private bool isGraphCollapsed = false;
+    private float graphRepaintTimer;
+    // 1/30보다 조금 짧게: 30fps 기기에서 프레임 시간 오차로 한 프레임씩 건너뛰지 않게
+    private const float GraphRepaintInterval = 1f / 32f;
 
     public bool IsConsoleOpen => consoleWindow != null && !consoleWindow.ClassListContains("hb-hidden");
 #if UNITY_6000_5_OR_NEWER
@@ -300,12 +307,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
         AttachAllExternalViews();
 
         // 새 루트에는 이전 행·버튼이 없다
-        createdLogRows.Clear();
-        lastLogRow = null;
-        selectedRow = null;
         watchRowMap.Clear();
-        createdTagButtons.Clear();
-        tagAllButton = null;
         hasEverOpened = false;
         shownLogCount = -1;
         shownWatchCount = -1;
@@ -445,6 +447,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
         UpdatePerformanceMetrics();
         ApplyPanelScale();
         ApplySafeArea();
+        FlushLogListChanges();
     }
 
     /// <summary>기본 패널 설정이면 화면 너비 · dpi · UI Scale로 배율을 넣는다 (바뀔 때만)</summary>
@@ -507,36 +510,43 @@ public class HB_InGameConsoleUI : MonoBehaviour
         lastPanelSize = panelSize;
 
         ApplyNarrowLayout(panelSize.x < NarrowPanelWidth);
-        if (RendersToTexture()) return;
+        var s = safeAreaContainer.style;
+        if (!UsesMainScreenSafeArea())
+        {
+            s.left = 0f;
+            s.right = 0f;
+            s.top = 0f;
+            s.bottom = 0f;
+            return;
+        }
 
         float scaleX = panelSize.x / Screen.width;
         float scaleY = panelSize.y / Screen.height;
-        var s = safeAreaContainer.style;
         s.left = Mathf.Max(0f, safe.xMin * scaleX);
         s.right = Mathf.Max(0f, (Screen.width - safe.xMax) * scaleX);
         s.top = Mathf.Max(0f, (Screen.height - safe.yMax) * scaleY);
         s.bottom = Mathf.Max(0f, safe.yMin * scaleY);
     }
 
-    /// <summary>좁은 화면: 헤더 두 줄(USS hb-narrow), 태그 바 · 로그 가로 스크롤바 숨김(터치로 끌어서 스크롤)</summary>
+    /// <summary>좁은 화면: 헤더 두 줄 · 검색 줄 / 태그 줄 (USS hb-narrow). 바뀌면 열린 태그 목록은 닫는다 (자리가 달라짐)</summary>
     private void ApplyNarrowLayout(bool narrow)
     {
         consoleWindow?.EnableInClassList("hb-narrow", narrow);
-        // 스크롤바 표시는 ScrollView가 인라인 스타일로 바꾸므로 USS가 아니라 속성으로 정한다
-        var visibility = narrow ? ScrollerVisibility.Hidden : ScrollerVisibility.Auto;
-        if (tagScrollView != null)
-        {
-            tagScrollView.horizontalScrollerVisibility = visibility;
-            tagScrollView.verticalScrollerVisibility = narrow ? ScrollerVisibility.Hidden : ScrollerVisibility.Auto;
-        }
-        if (logScrollView != null) logScrollView.horizontalScrollerVisibility = visibility;
+        // 자리가 바뀌므로 열린 태그 목록은 닫는다
+        CloseTagPopup();
     }
 
-    // 렌더 텍스처(월드 공간 UI 등)에 그리면 화면 안전 영역과 무관하다
-    private bool RendersToTexture()
+    /// <summary>
+    /// Screen.safeArea(주 화면 기준)를 적용할 패널인지. 렌더 텍스처 · 월드 공간 패널은 화면 안전 영역과 무관하고,
+    /// 다른 디스플레이(targetDisplay)에 그리는 패널은 그 디스플레이의 안전 영역을 알 수 없어 여백을 두지 않는다.
+    /// </summary>
+    private bool UsesMainScreenSafeArea()
     {
         var settings = GetCurrentPanelSettings();
-        return settings != null && settings.targetTexture != null;
+        if (settings == null) return true;
+        if (settings.targetTexture != null) return false;
+        if (settings.renderMode == PanelRenderMode.WorldSpace) return false;
+        return settings.targetDisplay == 0;
     }
 
     private PanelSettings GetCurrentPanelSettings()
@@ -579,9 +589,18 @@ public class HB_InGameConsoleUI : MonoBehaviour
         subToolBar = rootElement.Q<VisualElement>("subToolBar");
         searchField = rootElement.Q<TextField>("searchField");
         clearSearchBtn = rootElement.Q<Button>("clearSearchBtn");
-        tagScrollView = rootElement.Q<ScrollView>("tagScrollView");
+        tagFilterBtn = rootElement.Q<Button>("tagFilterBtn") ?? ReplaceLegacyElement<Button>(rootElement.Q<ScrollView>("tagScrollView"), () =>
+        {
+            var btn = new Button { name = "tagFilterBtn" };
+            btn.AddToClassList("hb-tag-btn");
+            btn.AddToClassList("hb-tag-filter-btn");
+            return btn;
+        });
+        tagPopup = null;
 
-        logScrollView = rootElement.Q<ScrollView>("logScrollView");
+        // 1.4 이하의 커스텀 UXML은 로그 목록이 ScrollView(logScrollView)다 → 같은 자리에 ListView를 넣는다
+        logListView = rootElement.Q<ListView>("logListView") ?? ReplaceLegacyElement<ListView>(rootElement.Q<ScrollView>("logScrollView"), () => new ListView { name = "logListView" });
+        SetupLogListView();
         watchScrollView = rootElement.Q<ScrollView>("watchScrollView");
         settingsScrollView = rootElement.Q<ScrollView>("settingsScrollView");
         detailPanel = rootElement.Q<VisualElement>("detailPanel");
@@ -608,12 +627,12 @@ public class HB_InGameConsoleUI : MonoBehaviour
         {
             detailPanel.style.flexShrink = 0;
         }
-        if (logScrollView != null)
+        if (logListView != null)
         {
-            logScrollView.style.flexGrow = 1;
-            logScrollView.style.flexShrink = 1;
-            logScrollView.style.flexBasis = 0;
-            logScrollView.style.minHeight = 0;
+            logListView.style.flexGrow = 1;
+            logListView.style.flexShrink = 1;
+            logListView.style.flexBasis = 0;
+            logListView.style.minHeight = 0;
         }
         if (watchScrollView != null)
         {
@@ -672,11 +691,14 @@ public class HB_InGameConsoleUI : MonoBehaviour
         if (filterErrorButton != null) filterErrorButton.clicked += onFilterErrorClicked;
         if (bottomBtn != null) bottomBtn.clicked += ScrollToBottom;
 
-        if (logScrollView != null)
+        if (logListScroll != null)
         {
-            logScrollView.verticalScroller.valueChanged += OnLogScrollValueChanged;
-            logScrollView.contentContainer.RegisterCallback<GeometryChangedEvent>(OnLogContentGeometryChanged);
+            logListScroll.verticalScroller.valueChanged += OnLogScrollValueChanged;
+            logListScroll.contentContainer.RegisterCallback<GeometryChangedEvent>(OnLogContentGeometryChanged);
         }
+        if (tagFilterBtn != null) tagFilterBtn.clicked += ToggleTagPopup;
+        onConsolePointerDown ??= OnConsolePointerDown;
+        consoleWindow?.RegisterCallback(onConsolePointerDown, TrickleDown.TrickleDown);
 
         if (searchField != null)
         {
@@ -730,11 +752,14 @@ public class HB_InGameConsoleUI : MonoBehaviour
         if (filterErrorButton != null && onFilterErrorClicked != null) filterErrorButton.clicked -= onFilterErrorClicked;
         if (bottomBtn != null) bottomBtn.clicked -= ScrollToBottom;
 
-        if (logScrollView != null)
+        if (logListScroll != null)
         {
-            logScrollView.verticalScroller.valueChanged -= OnLogScrollValueChanged;
-            logScrollView.contentContainer.UnregisterCallback<GeometryChangedEvent>(OnLogContentGeometryChanged);
+            logListScroll.verticalScroller.valueChanged -= OnLogScrollValueChanged;
+            logListScroll.contentContainer.UnregisterCallback<GeometryChangedEvent>(OnLogContentGeometryChanged);
         }
+        if (tagFilterBtn != null) tagFilterBtn.clicked -= ToggleTagPopup;
+        if (consoleWindow != null && onConsolePointerDown != null) consoleWindow.UnregisterCallback(onConsolePointerDown, TrickleDown.TrickleDown);
+        CloseTagPopup();
 
         if (searchField != null && onSearchChangedCallback != null)
         {
@@ -797,8 +822,11 @@ public class HB_InGameConsoleUI : MonoBehaviour
         bufferIndex = (bufferIndex + 1) % GraphSampleCount;
         if (recordedCount < GraphSampleCount) recordedCount++;
 
-        if (fpsGraphCanvas != null && !isGraphCollapsed)
+        // 샘플은 매 프레임 쌓고, 다시 그리기는 초당 약 30번까지 (주사율이 높은 기기에서 그래프 메시를 매 프레임 다시 만들지 않게)
+        graphRepaintTimer += dt;
+        if (fpsGraphCanvas != null && !isGraphCollapsed && graphRepaintTimer >= GraphRepaintInterval)
         {
+            graphRepaintTimer = 0f;
             fpsGraphCanvas.MarkDirtyRepaint();
         }
 
@@ -847,6 +875,13 @@ public class HB_InGameConsoleUI : MonoBehaviour
         }
     }
 
+    // 그래프 색 (Painter2D 경로 대신 삼각형을 직접 만든다 — 경로 채우기의 삼각분할 비용이 매 프레임 들었다)
+    private static readonly Color32 GraphFillColor = new Color(0.25f, 0.7f, 1f, 0.16f);
+    private static readonly Color32 GraphLineColor = new Color(0.35f, 0.75f, 1f, 0.95f);
+    private static readonly Color32 GraphTargetColor = new Color(0.29f, 0.87f, 0.5f, 0.35f);
+    private static readonly Color32 GraphWarnColor = new Color(0.97f, 0.5f, 0.2f, 0.35f);
+    private const float GraphLineWidth = 1.4f;
+
     private void DrawFrameTimeGraph(MeshGenerationContext mgc)
     {
         if (fpsGraphCanvas == null || recordedCount < 2) return;
@@ -854,8 +889,6 @@ public class HB_InGameConsoleUI : MonoBehaviour
         float width = fpsGraphCanvas.contentRect.width;
         float height = fpsGraphCanvas.contentRect.height;
         if (width <= 10f || height <= 10f) return;
-
-        var painter = mgc.painter2D;
 
         int targetFps = GetTargetFps();
         float targetMs = 1000f / Mathf.Max(targetFps, 1);
@@ -870,65 +903,80 @@ public class HB_InGameConsoleUI : MonoBehaviour
             }
         }
 
-        float yTarget = height - (targetMs / maxMs * height);
-        if (yTarget >= 0f && yTarget <= height)
-        {
-            painter.strokeColor = new Color(0.29f, 0.87f, 0.5f, 0.35f);
-            painter.lineWidth = 1f;
-            painter.BeginPath();
-            painter.MoveTo(new Vector2(0f, yTarget));
-            painter.LineTo(new Vector2(width, yTarget));
-            painter.Stroke();
-        }
-
-        float yWarn = height - (warnMs / maxMs * height);
-        if (yWarn >= 0f && yWarn <= height)
-        {
-            painter.strokeColor = new Color(0.97f, 0.5f, 0.2f, 0.35f);
-            painter.lineWidth = 1f;
-            painter.BeginPath();
-            painter.MoveTo(new Vector2(0f, yWarn));
-            painter.LineTo(new Vector2(width, yWarn));
-            painter.Stroke();
-        }
-
         int samples = recordedCount;
         float stepX = width / Mathf.Max(samples - 1, 1);
+        float yTarget = height - (targetMs / maxMs * height);
+        float yWarn = height - (warnMs / maxMs * height);
+        bool drawTarget = yTarget >= 0f && yTarget <= height;
+        bool drawWarn = yWarn >= 0f && yWarn <= height;
 
-        painter.fillColor = new Color(0.25f, 0.7f, 1f, 0.16f);
-        painter.BeginPath();
-        painter.MoveTo(new Vector2(0f, height));
+        // 채우기 띠 + 선 띠 (샘플마다 정점 2개씩) + 기준선 사각형 최대 2개
+        int segments = samples - 1;
+        int lineQuads = (drawTarget ? 1 : 0) + (drawWarn ? 1 : 0);
+        var mesh = mgc.Allocate(samples * 4 + lineQuads * 4, segments * 12 + lineQuads * 6);
 
+        float halfLine = GraphLineWidth * 0.5f;
+        ushort v = 0;
+
+        // 채우기: (x, y) · (x, 바닥)
         for (int i = 0; i < samples; i++)
         {
-            int ringIdx = (bufferIndex - samples + i + GraphSampleCount) % GraphSampleCount;
-            float ms = frameTimes[ringIdx];
-            float y = Mathf.Clamp(height - (ms / maxMs * height), 0f, height);
             float x = i * stepX;
-            painter.LineTo(new Vector2(x, y));
+            float y = SampleY(i, samples, maxMs, height);
+            mesh.SetNextVertex(new Vertex { position = new Vector3(x, y, Vertex.nearZ), tint = GraphFillColor });
+            mesh.SetNextVertex(new Vertex { position = new Vector3(x, height, Vertex.nearZ), tint = GraphFillColor });
         }
+        for (int i = 0; i < segments; i++)
+        {
+            ushort a = (ushort)(v + i * 2);
+            SetQuadIndices(mesh, a, (ushort)(a + 1), (ushort)(a + 2), (ushort)(a + 3));
+        }
+        v = (ushort)(v + samples * 2);
 
-        painter.LineTo(new Vector2(width, height));
-        painter.ClosePath();
-        painter.Fill();
-
-        painter.lineWidth = 1.4f;
-        painter.strokeColor = new Color(0.35f, 0.75f, 1f, 0.95f);
-        painter.BeginPath();
-
+        // 선: 세로로 두께를 준 띠 (가파른 구간은 조금 가늘어 보이지만 프레임 그래프에는 충분)
         for (int i = 0; i < samples; i++)
         {
-            int ringIdx = (bufferIndex - samples + i + GraphSampleCount) % GraphSampleCount;
-            float ms = frameTimes[ringIdx];
-            float y = Mathf.Clamp(height - (ms / maxMs * height), 0f, height);
             float x = i * stepX;
-
-            if (i == 0)
-                painter.MoveTo(new Vector2(x, y));
-            else
-                painter.LineTo(new Vector2(x, y));
+            float y = SampleY(i, samples, maxMs, height);
+            mesh.SetNextVertex(new Vertex { position = new Vector3(x, y - halfLine, Vertex.nearZ), tint = GraphLineColor });
+            mesh.SetNextVertex(new Vertex { position = new Vector3(x, y + halfLine, Vertex.nearZ), tint = GraphLineColor });
         }
-        painter.Stroke();
+        for (int i = 0; i < segments; i++)
+        {
+            ushort a = (ushort)(v + i * 2);
+            SetQuadIndices(mesh, a, (ushort)(a + 1), (ushort)(a + 2), (ushort)(a + 3));
+        }
+        v = (ushort)(v + samples * 2);
+
+        if (drawTarget) v = AddHorizontalLine(mesh, v, yTarget, width, GraphTargetColor);
+        if (drawWarn) AddHorizontalLine(mesh, v, yWarn, width, GraphWarnColor);
+    }
+
+    private float SampleY(int i, int samples, float maxMs, float height)
+    {
+        int ringIdx = (bufferIndex - samples + i + GraphSampleCount) % GraphSampleCount;
+        return Mathf.Clamp(height - (frameTimes[ringIdx] / maxMs * height), 0f, height);
+    }
+
+    // 정점 순서: a=(앞 위) b=(앞 아래) c=(뒤 위) d=(뒤 아래). 시계 방향 삼각형 두 개
+    private static void SetQuadIndices(MeshWriteData mesh, ushort a, ushort b, ushort c, ushort d)
+    {
+        mesh.SetNextIndex(a);
+        mesh.SetNextIndex(c);
+        mesh.SetNextIndex(b);
+        mesh.SetNextIndex(c);
+        mesh.SetNextIndex(d);
+        mesh.SetNextIndex(b);
+    }
+
+    private static ushort AddHorizontalLine(MeshWriteData mesh, ushort v, float y, float width, Color32 color)
+    {
+        mesh.SetNextVertex(new Vertex { position = new Vector3(0f, y - 0.5f, Vertex.nearZ), tint = color });
+        mesh.SetNextVertex(new Vertex { position = new Vector3(0f, y + 0.5f, Vertex.nearZ), tint = color });
+        mesh.SetNextVertex(new Vertex { position = new Vector3(width, y - 0.5f, Vertex.nearZ), tint = color });
+        mesh.SetNextVertex(new Vertex { position = new Vector3(width, y + 0.5f, Vertex.nearZ), tint = color });
+        SetQuadIndices(mesh, v, (ushort)(v + 1), (ushort)(v + 2), (ushort)(v + 3));
+        return (ushort)(v + 4);
     }
 
     #endregion
@@ -943,7 +991,8 @@ public class HB_InGameConsoleUI : MonoBehaviour
         viewWatchBtn?.RemoveFromClassList("hb-filter-active");
         viewSettingsBtn?.RemoveFromClassList("hb-filter-active");
 
-        logScrollView?.AddToClassList("hb-hidden");
+        logListView?.AddToClassList("hb-hidden");
+        CloseTagPopup();
         watchScrollView?.AddToClassList("hb-hidden");
         settingsScrollView?.AddToClassList("hb-hidden");
         subToolBar?.AddToClassList("hb-hidden");
@@ -957,7 +1006,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
         if (mode == ConsoleViewMode.Logs)
         {
             viewLogsBtn?.AddToClassList("hb-filter-active");
-            logScrollView?.RemoveFromClassList("hb-hidden");
+            logListView?.RemoveFromClassList("hb-hidden");
             subToolBar?.RemoveFromClassList("hb-hidden");
             detailPanel?.RemoveFromClassList("hb-hidden");
         }
@@ -1371,91 +1420,191 @@ public class HB_InGameConsoleUI : MonoBehaviour
 
     #endregion
 
-    #region Tag & Channel Filtering
+    #region Tag Filter (dropdown)
 
-    private void RefreshAllTags()
+    /// <summary>예전 UXML의 요소(legacy)를 같은 자리 · 같은 클래스의 새 요소로 바꾼다. legacy가 없으면 null.</summary>
+    private static T ReplaceLegacyElement<T>(VisualElement legacy, Func<T> create) where T : VisualElement
     {
-        if (tagScrollView == null) return;
-
-        tagScrollView.Clear();
-        createdTagButtons.Clear();
-
-        tagAllButton = new Button(() => SetTagFilter(string.Empty)) { text = "All Tags" };
-        tagAllButton.AddToClassList("hb-tag-btn");
-        if (string.IsNullOrEmpty(currentTagFilter))
+        if (legacy == null || legacy.parent == null) return null;
+        var element = create();
+        // ScrollView 내장 클래스(unity-…)는 옮기지 않는다 (테마 선택자가 새 요소에 먹지 않게)
+        foreach (var className in legacy.GetClasses())
         {
-            tagAllButton.AddToClassList("hb-tag-btn-active");
+            if (!className.StartsWith("unity-", StringComparison.Ordinal)) element.AddToClassList(className);
         }
-        tagScrollView.Add(tagAllButton);
-
-        foreach (var tag in HLogCore.KnownTags)
-        {
-            AddTagButton(tag);
-        }
+        var parent = legacy.parent;
+        parent.Insert(parent.IndexOf(legacy), element);
+        legacy.RemoveFromHierarchy();
+        return element;
     }
 
     private void HandleTagDiscovered(string tag)
     {
-        if (tagScrollView == null) return;
-        if (!IsConsoleOpen)
-        {
-            isTagsDirty = true;
-            return;
-        }
-        if (createdTagButtons.ContainsKey(tag)) return;
-        AddTagButton(tag);
+        // 버튼 글자(보이는 태그 수 / 전체)만 바뀐다. 열린 목록은 다음에 열 때 다시 만든다
+        UpdateTagFilterButtonText();
     }
 
-    /// <summary>닫혀 있는 동안 발견된 태그를 버튼으로 추가 (이미 있는 버튼은 그대로)</summary>
     private void SyncTags()
     {
-        if (tagScrollView == null) return;
-        if (tagAllButton == null || tagAllButton.parent != tagScrollView)
+        UpdateTagFilterButtonText();
+    }
+
+    /// <summary>드롭다운에 보일 태그 키: 알려진 태그 + 태그 없는 로그가 있으면 [Untagged]. 이름순</summary>
+    private List<string> CollectTagKeys()
+    {
+        var keys = new List<string>(HLogCore.KnownTags);
+        keys.Sort(StringComparer.OrdinalIgnoreCase);
+        if (HLogCore.HasUntaggedLogs) keys.Insert(0, ConsoleLogList.UntaggedKey);
+        return keys;
+    }
+
+    private void UpdateTagFilterButtonText()
+    {
+        if (tagFilterBtn == null) return;
+        if (logList.HiddenTags.Count == 0)
         {
-            RefreshAllTags();
+            tagFilterBtn.text = "Tags: All";
+            tagFilterBtn.RemoveFromClassList("hb-tag-btn-active");
             return;
         }
 
-        foreach (var tag in HLogCore.KnownTags)
+        var keys = CollectTagKeys();
+        int visible = 0;
+        foreach (var key in keys)
         {
-            if (!createdTagButtons.ContainsKey(tag)) AddTagButton(tag);
+            if (!logList.IsTagHidden(key)) visible++;
+        }
+        tagFilterBtn.text = $"Tags: {visible}/{keys.Count}";
+        tagFilterBtn.AddToClassList("hb-tag-btn-active");
+    }
+
+    private void ToggleTagPopup()
+    {
+        if (tagPopup != null) CloseTagPopup();
+        else OpenTagPopup();
+    }
+
+    private void OpenTagPopup()
+    {
+        if (tagFilterBtn == null || consoleWindow == null) return;
+        CloseTagPopup();
+
+        tagPopup = new VisualElement { name = "tagPopup" };
+        tagPopup.AddToClassList("hb-tag-popup");
+        // 1.4 이하 USS 사본(Console Style Sheet)에는 .hb-tag-popup 규칙이 없다 → 자리 잡기에 꼭 필요한 값은 코드로
+        tagPopup.style.position = Position.Absolute;
+        tagPopup.style.width = TagPopupWidth;
+
+        tagPopupSearch = new TextField { name = "tagPopupSearch" };
+        tagPopupSearch.AddToClassList("hb-search-field");
+        tagPopupSearch.AddToClassList("hb-tag-popup-search");
+        tagPopupSearch.value = tagPopupQuery;
+        onTagSearchChanged ??= evt =>
+        {
+            tagPopupQuery = evt.newValue ?? string.Empty;
+            RebuildTagPopupList();
+        };
+        tagPopupSearch.RegisterValueChangedCallback(onTagSearchChanged);
+        tagPopup.Add(tagPopupSearch);
+
+        var buttons = new VisualElement();
+        buttons.AddToClassList("hb-tag-popup-buttons");
+        var allBtn = new Button(() => { logList.ShowAllTags(); OnTagFilterChanged(); }) { text = "All" };
+        var noneBtn = new Button(() => { logList.HideTags(CollectTagKeys()); OnTagFilterChanged(); }) { text = "None" };
+        var closeBtn = new Button(CloseTagPopup) { text = "Close" };
+        foreach (var b in new[] { allBtn, noneBtn, closeBtn })
+        {
+            b.AddToClassList("hb-tag-btn");
+            buttons.Add(b);
+        }
+        tagPopup.Add(buttons);
+
+        tagPopupList = new ScrollView(ScrollViewMode.Vertical);
+        tagPopupList.AddToClassList("hb-tag-popup-list");
+        tagPopup.Add(tagPopupList);
+
+        tagPopupCounts = logList.CountByTag();
+        RebuildTagPopupList();
+
+        // 버튼 바로 아래 (콘솔 창 좌표)
+        consoleWindow.Add(tagPopup);
+        Rect btn = tagFilterBtn.worldBound;
+        Vector2 local = consoleWindow.WorldToLocal(new Vector2(btn.xMin, btn.yMax));
+        float windowWidth = consoleWindow.layout.width;
+        float left = local.x;
+        if (!float.IsNaN(windowWidth) && windowWidth > 0f) left = Mathf.Clamp(left, 4f, Mathf.Max(4f, windowWidth - TagPopupWidth - 4f));
+        tagPopup.style.left = left;
+        tagPopup.style.top = local.y + 2f;
+        tagFilterBtn.AddToClassList("hb-tag-filter-open");
+    }
+
+    private const float TagPopupWidth = 300f;
+
+    private void CloseTagPopup()
+    {
+        if (tagPopup == null) return;
+        if (tagPopupSearch != null && onTagSearchChanged != null) tagPopupSearch.UnregisterValueChangedCallback(onTagSearchChanged);
+        tagPopup.RemoveFromHierarchy();
+        tagPopup = null;
+        tagPopupSearch = null;
+        tagPopupList = null;
+        tagPopupCounts = null;
+        tagFilterBtn?.RemoveFromClassList("hb-tag-filter-open");
+    }
+
+    /// <summary>검색어에 맞는 태그만 줄로 (체크 + Only). All · None은 검색과 무관하게 전체 (에디터 창과 같음)</summary>
+    private void RebuildTagPopupList()
+    {
+        if (tagPopupList == null) return;
+        tagPopupList.Clear();
+        tagPopupKeys.Clear();
+
+        foreach (var key in CollectTagKeys())
+        {
+            if (!string.IsNullOrEmpty(tagPopupQuery) && key.IndexOf(tagPopupQuery, StringComparison.OrdinalIgnoreCase) < 0) continue;
+            tagPopupKeys.Add(key);
+
+            int count = 0;
+            tagPopupCounts?.TryGetValue(key, out count);
+            string capturedKey = key;
+            var line = new VisualElement();
+            line.AddToClassList("hb-tag-popup-row");
+            var toggle = new Toggle($"{key}  ({count})") { value = !logList.IsTagHidden(key) };
+            toggle.AddToClassList("hb-tag-popup-item");
+            toggle.RegisterValueChangedCallback(evt =>
+            {
+                logList.SetTagHidden(capturedKey, !evt.newValue);
+                OnTagFilterChanged(rebuildPopup: false);
+            });
+            var onlyBtn = new Button(() => { logList.ShowOnly(capturedKey, CollectTagKeys()); OnTagFilterChanged(); }) { text = "Only" };
+            onlyBtn.AddToClassList("hb-tag-btn");
+            onlyBtn.AddToClassList("hb-tag-popup-only");
+            line.Add(toggle);
+            line.Add(onlyBtn);
+            tagPopupList.Add(line);
+        }
+
+        if (tagPopupKeys.Count == 0)
+        {
+            var empty = new Label(string.IsNullOrEmpty(tagPopupQuery) ? "No tags yet." : "No matching tags.");
+            empty.AddToClassList("hb-tag-popup-empty");
+            tagPopupList.Add(empty);
         }
     }
 
-    private void AddTagButton(string tag)
+    private void OnTagFilterChanged(bool rebuildPopup = true)
     {
-        var btn = new Button(() => SetTagFilter(tag)) { text = $"#{tag}#" };
-        btn.AddToClassList("hb-tag-btn");
-        if (string.Equals(currentTagFilter, tag, StringComparison.OrdinalIgnoreCase))
-        {
-            btn.AddToClassList("hb-tag-btn-active");
-        }
-
-        createdTagButtons[tag] = btn;
-        tagScrollView.Add(btn);
+        UpdateTagFilterButtonText();
+        if (rebuildPopup) RebuildTagPopupList();
+        OnLogFilterChanged();
     }
 
-    private void SetTagFilter(string tag)
+    // 바깥을 누르면 태그 목록을 닫는다 (목록 · 버튼 안은 그대로)
+    private void OnConsolePointerDown(PointerDownEvent evt)
     {
-        currentTagFilter = tag;
-
-        if (tagAllButton != null)
-        {
-            if (string.IsNullOrEmpty(tag))
-                tagAllButton.AddToClassList("hb-tag-btn-active");
-            else
-                tagAllButton.RemoveFromClassList("hb-tag-btn-active");
-        }
-
-        foreach (var kvp in createdTagButtons)
-        {
-            if (!string.IsNullOrEmpty(tag) && string.Equals(kvp.Key, tag, StringComparison.OrdinalIgnoreCase))
-                kvp.Value.AddToClassList("hb-tag-btn-active");
-            else
-                kvp.Value.RemoveFromClassList("hb-tag-btn-active");
-        }
-
-        ApplyFilterToVisibleLogs();
+        if (tagPopup == null) return;
+        if (evt.target is VisualElement target && (tagPopup.Contains(target) || (tagFilterBtn != null && tagFilterBtn.Contains(target)))) return;
+        CloseTagPopup();
     }
 
     #endregion
@@ -1464,10 +1613,8 @@ public class HB_InGameConsoleUI : MonoBehaviour
 
     private void OnSearchValueChanged(ChangeEvent<string> evt)
     {
-        currentSearchQuery = evt.newValue != null ? evt.newValue.Trim() : string.Empty;
-        isExcludeSearch = currentSearchQuery.Length > 1 && currentSearchQuery[0] == '!';
-        searchTerm = isExcludeSearch ? currentSearchQuery.Substring(1) : currentSearchQuery;
-        ApplyFilterToVisibleLogs();
+        logList.SetSearch(evt.newValue);
+        OnLogFilterChanged();
     }
 
     #endregion
@@ -1487,13 +1634,13 @@ public class HB_InGameConsoleUI : MonoBehaviour
     }
 
     /// <summary>
-    /// 처음 열 때 행을 만들고, 이후에는 닫혀 있는 동안 바뀐 것만 반영한다.
+    /// 처음 열 때와 닫혀 있는 동안 로그가 바뀌었으면 목록을 코어 기록으로 맞춘다 (보이는 줄만 만들므로 개수와 무관하게 가볍다).
     /// </summary>
     private void SyncOnOpen()
     {
         if (!hasEverOpened || isLogsDirty)
         {
-            SyncLogsWithHistory();
+            ResetLogListFromHistory();
             hasEverOpened = true;
             isLogsDirty = false;
         }
@@ -1511,6 +1658,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
 
     public void CloseConsole()
     {
+        CloseTagPopup();
         if (consoleWindow != null)
         {
             consoleWindow.AddToClassList("hb-hidden");
@@ -1558,33 +1706,34 @@ public class HB_InGameConsoleUI : MonoBehaviour
     public void ScrollToBottom()
     {
         isStickToBottom = true;
-        if (logScrollView == null) return;
+        if (logListView == null) return;
 
-        // 레이아웃이 끝난 뒤에야 highValue가 갱신되므로 다음 틱에 이동
-        logScrollView.schedule.Execute(SetLogScrollToBottom);
+        // 레이아웃이 끝난 뒤에야 highValue가 갱신되므로 지금 한 번, 다음 틱에 한 번
+        SetLogScrollToBottom();
+        logListView.schedule.Execute(SetLogScrollToBottom);
     }
 
     private void SetLogScrollToBottom()
     {
-        if (logScrollView == null || logScrollView.verticalScroller == null) return;
+        if (logListScroll == null || logListScroll.verticalScroller == null) return;
 
         // 예약된 뒤 실행되기 전에 사용자가 위로 스크롤했으면 끌어내리지 않는다
         if (!isStickToBottom) return;
 
         isProgrammaticScroll = true;
-        logScrollView.verticalScroller.value = logScrollView.verticalScroller.highValue;
+        logListScroll.verticalScroller.value = logListScroll.verticalScroller.highValue;
         isProgrammaticScroll = false;
     }
 
     private bool IsLogScrollAtBottom()
     {
-        var scroller = logScrollView.verticalScroller;
+        var scroller = logListScroll.verticalScroller;
         return scroller.highValue <= scroller.lowValue || scroller.value >= scroller.highValue - BottomTolerance;
     }
 
     private void OnLogScrollValueChanged(float value)
     {
-        if (isProgrammaticScroll || logScrollView == null) return;
+        if (isProgrammaticScroll || logListScroll == null) return;
 
         // 사용자가 위로 올리면 따라가기를 멈추고, 다시 맨 아래로 내리면 재개
         isStickToBottom = IsLogScrollAtBottom();
@@ -1592,13 +1741,11 @@ public class HB_InGameConsoleUI : MonoBehaviour
 
     private void OnLogContentGeometryChanged(GeometryChangedEvent evt)
     {
-        // 로그가 추가되어 내용 높이가 바뀌었을 때, 맨 아래를 보고 있었다면 따라 내려간다
+        // 줄 수가 바뀌어 내용 높이가 바뀌었을 때, 맨 아래를 보고 있었다면 따라 내려간다
         if (autoScroll && isStickToBottom && evt.oldRect.height != evt.newRect.height)
         {
-            // ScrollView가 같은 이벤트에서 스크롤 범위를 먼저 갱신하므로 바로 이동하고,
-            // 범위 갱신이 늦어지는 경우를 대비해 다음 틱에 한 번 더 맞춘다
             SetLogScrollToBottom();
-            logScrollView.schedule.Execute(SetLogScrollToBottom);
+            logListScroll?.schedule.Execute(SetLogScrollToBottom);
         }
     }
 
@@ -1609,9 +1756,9 @@ public class HB_InGameConsoleUI : MonoBehaviour
 
     private void SetFilter(LogFilter filter)
     {
-        currentFilter = filter;
+        logList.SetLevel((ConsoleLevelFilter)filter);
         UpdateFilterButtonStyles();
-        ApplyFilterToVisibleLogs();
+        OnLogFilterChanged();
     }
 
     private void UpdateFilterButtonStyles()
@@ -1621,103 +1768,268 @@ public class HB_InGameConsoleUI : MonoBehaviour
         filterWarnButton?.RemoveFromClassList("hb-filter-active");
         filterErrorButton?.RemoveFromClassList("hb-filter-active");
 
-        switch (currentFilter)
+        switch (logList.Level)
         {
-            case LogFilter.All:
+            case ConsoleLevelFilter.All:
                 filterAllButton?.AddToClassList("hb-filter-active");
                 break;
-            case LogFilter.Info:
+            case ConsoleLevelFilter.Info:
                 filterInfoButton?.AddToClassList("hb-filter-active");
                 break;
-            case LogFilter.Warning:
+            case ConsoleLevelFilter.Warning:
                 filterWarnButton?.AddToClassList("hb-filter-active");
                 break;
-            case LogFilter.Error:
+            case ConsoleLevelFilter.Error:
                 filterErrorButton?.AddToClassList("hb-filter-active");
                 break;
         }
     }
 
-    private void RefreshAllLogs()
+    // ---- 가상화 로그 목록 ----
+
+    /// <summary>한 줄 요소: 라벨을 처음 한 번 만들고 bind 때 글자 · 클래스만 바꾼다</summary>
+    private sealed class LogRowView : VisualElement
     {
-        RefreshAllLogs(HLogCore.History);
+        public readonly Label Time = new Label();
+        public readonly Label Type = new Label();
+        public readonly Label Tag = new Label();
+        public readonly Label Message = new Label();
+        public HLogCore.LogEntry Entry;
+
+        public LogRowView(HB_InGameConsoleUI owner)
+        {
+            AddToClassList("hb-log-row");
+            Time.AddToClassList("hb-log-time");
+            Type.AddToClassList("hb-log-type-tag");
+            Tag.AddToClassList("hb-log-channel-tag");
+            Message.AddToClassList("hb-log-message");
+            Add(Time);
+            Add(Type);
+            Add(Tag);
+            Add(Message);
+            RegisterCallback<ClickEvent>(_ => owner.SelectLogEntry(Entry));
+        }
     }
 
-    private void RefreshAllLogs(IReadOnlyList<HLogCore.LogEntry> history)
+    private void SetupLogListView()
     {
-        if (logScrollView == null) return;
+        if (logListView == null) return;
 
-        ClearLogRows();
-        for (int i = 0; i < history.Count; i++)
-        {
-            AddLogElement(history[i]);
-        }
-
-        UpdateOpenButtonText(history.Count);
+        logListView.AddToClassList("hb-log-scroll");
+        logListView.virtualizationMethod = CollectionVirtualizationMethod.FixedHeight;
+        logListView.fixedItemHeight = LogRowHeight;
+        // 선택은 직접 관리한다 (목록이 앞에서 밀려나도 인덱스가 아니라 로그로 기억)
+        logListView.selectionType = SelectionType.None;
+        logListView.horizontalScrollingEnabled = false;
+        logListView.showAlternatingRowBackgrounds = AlternatingRowBackground.None;
+        logListView.makeNoneElement = () => new VisualElement();
+        logListView.makeItem = MakeLogRow;
+        logListView.bindItem = BindLogRow;
+        logListView.itemsSource = logList.Visible;
+        logListScroll = logListView.Q<ScrollView>();
     }
 
-    /// <summary>
-    /// 남아 있는 행을 재사용해 코어 기록과 맞춘다: 기록에서 밀려난 앞쪽 행만 지우고 새 로그만 뒤에 붙인다.
-    /// 마지막 행의 로그를 기록에서 찾지 못하면(Clear 등) 전부 다시 만든다.
-    /// </summary>
-    private void SyncLogsWithHistory()
+    private VisualElement MakeLogRow() => new LogRowView(this);
+
+    private void BindLogRow(VisualElement element, int index)
     {
-        if (logScrollView == null) return;
-
-        var history = HLogCore.History;
-        var lastEntry = lastLogRow != null ? lastLogRow.userData as HLogCore.LogEntry : null;
-
-        int lastIndex = -1;
-        if (lastEntry != null)
+        var row = (LogRowView)element;
+        var visible = logList.Visible;
+        if ((uint)index >= (uint)visible.Count)
         {
-            for (int i = history.Count - 1; i >= 0; i--)
-            {
-                if (ReferenceEquals(history[i], lastEntry))
-                {
-                    lastIndex = i;
-                    break;
-                }
-            }
-        }
-
-        if (lastIndex < 0)
-        {
-            RefreshAllLogs(history);
+            // 바인딩이 목록보다 앞선 경우: 지난 글자가 남지 않게 비운다
+            row.Entry = null;
+            row.Time.text = string.Empty;
+            row.Type.text = string.Empty;
+            row.Tag.style.display = DisplayStyle.None;
+            row.Message.text = string.Empty;
+            row.RemoveFromClassList("hb-log-row-selected");
             return;
         }
 
-        // 행은 history[..lastIndex]의 끝부분과 같으므로, 그 앞에서 밀려난 만큼만 지운다
-        while (createdLogRows.Count > lastIndex + 1)
+        var entry = visible[index];
+        row.Entry = entry;
+        row.Time.text = entry.TimeString;
+
+        bool warn = entry.LogType == LogType.Warning;
+        bool error = entry.LogType == LogType.Error || entry.LogType == LogType.Exception || entry.LogType == LogType.Assert;
+        row.Type.text = error ? "[ERR]" : warn ? "[WARN]" : "[INFO]";
+        row.Type.EnableInClassList("hb-type-error", error);
+        row.Type.EnableInClassList("hb-type-warn", warn);
+        row.Type.EnableInClassList("hb-type-info", !error && !warn);
+
+        if (string.IsNullOrEmpty(entry.Tag))
         {
-            RemoveOldestLogRow();
+            row.Tag.style.display = DisplayStyle.None;
         }
-        for (int i = lastIndex + 1; i < history.Count; i++)
+        else
         {
-            AddLogElement(history[i]);
+            if (!tagLabelCache.TryGetValue(entry.Tag, out string tagText))
+            {
+                tagText = $"[{entry.Tag}]";
+                tagLabelCache[entry.Tag] = tagText;
+            }
+            row.Tag.text = tagText;
+            row.Tag.style.display = DisplayStyle.Flex;
         }
 
+        row.Message.text = entry.SingleLineMessage;
+        // Assert는 예전처럼 본문 색은 일반 (종류 표시만 ERR)
+        row.Message.EnableInClassList("hb-text-error", entry.LogType == LogType.Error || entry.LogType == LogType.Exception);
+        row.Message.EnableInClassList("hb-text-warn", warn);
+        row.Message.EnableInClassList("hb-text-info", !warn && entry.LogType != LogType.Error && entry.LogType != LogType.Exception);
+
+        row.EnableInClassList("hb-log-row-selected", ReferenceEquals(entry, selectedEntry));
+    }
+
+    private void SelectLogEntry(HLogCore.LogEntry entry)
+    {
+        if (entry == null) return;
+        selectedEntry = entry;
+        UpdateSelectedRowStyles();
+
+        // 디테일 패널이 숨겨져 있었다면 자동으로 표시
+        if (isDetailCollapsed)
+        {
+            SetDetailCollapsed(false);
+        }
+
+        if (detailLabel != null)
+        {
+            string tagInfo = !string.IsNullOrEmpty(entry.Tag) ? $" [{entry.Tag}]" : "";
+            string details = $"[{entry.LogType}]{tagInfo} {entry.TimeString}\n{entry.Message}";
+
+            string cleanedStack = HLogCore.FilterStackTrace(entry.StackTrace);
+            if (!string.IsNullOrEmpty(cleanedStack))
+            {
+                details += $"\n\n--- Stack Trace ---\n{cleanedStack}";
+            }
+            detailLabel.text = details;
+        }
+    }
+
+    /// <summary>만들어진 줄(보이는 것만)의 선택 표시만 다시 칠한다</summary>
+    private void UpdateSelectedRowStyles()
+    {
+        if (logListView == null) return;
+        logListView.Query<LogRowView>().ForEach(row => row.EnableInClassList("hb-log-row-selected", row.Entry != null && ReferenceEquals(row.Entry, selectedEntry)));
+    }
+
+    /// <summary>코어 기록 전체로 목록을 다시 만든다 (처음 열 때 · 닫혀 있는 동안 바뀌었을 때)</summary>
+    private void ResetLogListFromHistory()
+    {
+        if (logListView == null) return;
+
+        var history = HLogCore.History;
+        logList.ResetFrom(history, HLogCore.MaxLogCount);
+        if (selectedEntry != null && logList.Visible.IndexOf(selectedEntry) < 0 && !ContainsReference(history, selectedEntry))
+        {
+            selectedEntry = null;
+        }
+        removedFrontRows = 0;
+        RefreshLogListView();
         UpdateOpenButtonText(history.Count);
+        UpdateTagFilterButtonText();
+        if (autoScroll && isStickToBottom) ScrollToBottom();
+    }
+
+    private static bool ContainsReference(IReadOnlyList<HLogCore.LogEntry> list, HLogCore.LogEntry entry)
+    {
+        for (int i = list.Count - 1; i >= 0; i--)
+        {
+            if (ReferenceEquals(list[i], entry)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>필터(레벨 · 태그 · 검색)가 바뀐 뒤: 보이는 목록이 바뀌었으니 다시 그린다. 맨 아래를 보고 있었으면 맨 아래, 아니면 선택한 줄로</summary>
+    private void OnLogFilterChanged()
+    {
+        removedFrontRows = 0;
+        isLogListDirty = false;
+        RefreshLogListView();
+        if (logListView == null) return;
+
+        if (autoScroll && isStickToBottom)
+        {
+            ScrollToBottom();
+        }
+        else if (selectedEntry != null)
+        {
+            int index = logList.Visible.IndexOf(selectedEntry);
+            if (index >= 0) logListView.ScrollToItem(index);
+        }
+    }
+
+    private void RefreshLogListView()
+    {
+        if (logListView == null) return;
+        // 상한이 바뀌면 보이는 목록이 새 객체가 된다
+        if (!ReferenceEquals(logListView.itemsSource, logList.Visible)) logListView.itemsSource = logList.Visible;
+        logListView.RefreshItems();
+    }
+
+    /// <summary>쌓인 변경을 프레임당 한 번 ListView에 반영 (Update)</summary>
+    private void FlushLogListChanges()
+    {
+        if (!isLogListDirty || logListView == null) return;
+        isLogListDirty = false;
+
+        RefreshLogListView();
+
+        if (removedFrontRows > 0 && !(autoScroll && isStickToBottom) && logListScroll != null)
+        {
+            // 위를 보고 있으면 앞에서 빠진 줄만큼 올려 보던 줄이 그대로 보이게
+            isProgrammaticScroll = true;
+            logListScroll.verticalScroller.value = Mathf.Max(0f, logListScroll.verticalScroller.value - removedFrontRows * LogRowHeight);
+            isProgrammaticScroll = false;
+        }
+        removedFrontRows = 0;
     }
 
     private void HandleLogAdded(HLogCore.LogEntry entry)
     {
         UpdateOpenButtonText(HLogCore.HistoryCount);
 
-        if (logScrollView == null) return;
-        if (!IsConsoleOpen)
+        if (logListView == null) return;
+        if (!IsConsoleOpen || !hasEverOpened)
         {
             isLogsDirty = true;
             return;
         }
 
-        AddLogElement(entry);
+        // 코드에서 HLogCore.MaxLogCount를 바꿨으면 목록 상한도 따라간다
+        if (logList.SetCapacity(HLogCore.MaxLogCount))
+        {
+            // 보이는 목록이 새 객체가 됐다 → 이번 로그가 필터에 걸려도 다시 바인딩해야 한다
+            if (selectedEntry != null && logList.Visible.IndexOf(selectedEntry) < 0) selectedEntry = null;
+            removedFrontRows = 0;
+            isLogListDirty = true;
+        }
+
+        var result = logList.Add(entry);
+        if (result.Evicted != null && ReferenceEquals(result.Evicted, selectedEntry))
+        {
+            selectedEntry = null;
+        }
+        removedFrontRows += result.RemovedFromVisibleFront;
+        if (result.AddedToVisible || result.RemovedFromVisibleFront > 0)
+        {
+            isLogListDirty = true;
+        }
     }
 
     private void HandleLogsCleared()
     {
-        ClearLogRows();
+        logList.Clear();
+        selectedEntry = null;
+        removedFrontRows = 0;
         isStickToBottom = true;
         isLogsDirty = false;
+        isLogListDirty = false;
+        RefreshLogListView();
+        CloseTagPopup();
+        UpdateTagFilterButtonText();
 
         if (IsConsoleOpen)
             RefreshAllWatches();
@@ -1725,133 +2037,6 @@ public class HB_InGameConsoleUI : MonoBehaviour
             isWatchesDirty = true;
 
         UpdateOpenButtonText(0);
-    }
-
-    private void ClearLogRows()
-    {
-        if (logScrollView != null)
-        {
-            logScrollView.Clear();
-        }
-        createdLogRows.Clear();
-        lastLogRow = null;
-        selectedRow = null;
-    }
-
-    private void RemoveOldestLogRow()
-    {
-        var oldest = createdLogRows.Dequeue();
-        if (oldest == selectedRow) selectedRow = null;
-        if (oldest == lastLogRow) lastLogRow = null;
-
-        float removedHeight = oldest.resolvedStyle.display == DisplayStyle.None
-            ? 0f
-            : oldest.layout.height + oldest.resolvedStyle.marginTop + oldest.resolvedStyle.marginBottom;
-
-        logScrollView.Remove(oldest);
-
-        if (!isStickToBottom && removedHeight > 0f && !float.IsNaN(removedHeight))
-        {
-            isProgrammaticScroll = true;
-            logScrollView.verticalScroller.value = Mathf.Max(0f, logScrollView.verticalScroller.value - removedHeight);
-            isProgrammaticScroll = false;
-        }
-    }
-
-    private VisualElement AddLogElement(HLogCore.LogEntry entry)
-    {
-        if (createdLogRows.Count >= MaxUiLogCount)
-        {
-            RemoveOldestLogRow();
-        }
-
-        var row = new VisualElement();
-        row.AddToClassList("hb-log-row");
-
-        var timeLabel = new Label(entry.TimeString);
-        timeLabel.AddToClassList("hb-log-time");
-
-        var typeTagLabel = new Label();
-        typeTagLabel.AddToClassList("hb-log-type-tag");
-
-        switch (entry.LogType)
-        {
-            case LogType.Warning:
-                typeTagLabel.text = "[WARN]";
-                typeTagLabel.AddToClassList("hb-type-warn");
-                break;
-            case LogType.Error:
-            case LogType.Assert:
-            case LogType.Exception:
-                typeTagLabel.text = "[ERR]";
-                typeTagLabel.AddToClassList("hb-type-error");
-                break;
-            default:
-                typeTagLabel.text = "[INFO]";
-                typeTagLabel.AddToClassList("hb-type-info");
-                break;
-        }
-
-        row.Add(timeLabel);
-        row.Add(typeTagLabel);
-
-        if (!string.IsNullOrEmpty(entry.Tag))
-        {
-            var channelTag = new Label($"[{entry.Tag}]");
-            channelTag.AddToClassList("hb-log-channel-tag");
-            row.Add(channelTag);
-        }
-
-        var msgLabel = new Label(entry.Message);
-        msgLabel.AddToClassList("hb-log-message");
-        if (entry.LogType == LogType.Warning)
-            msgLabel.AddToClassList("hb-text-warn");
-        else if (entry.LogType == LogType.Error || entry.LogType == LogType.Exception)
-            msgLabel.AddToClassList("hb-text-error");
-        else
-            msgLabel.AddToClassList("hb-text-info");
-
-        row.Add(msgLabel);
-        row.userData = entry;
-
-        HLogCore.LogEntry capturedEntry = entry;
-        row.RegisterCallback<ClickEvent>(evt =>
-        {
-            if (selectedRow != null)
-            {
-                selectedRow.RemoveFromClassList("hb-log-row-selected");
-            }
-            selectedRow = row;
-            selectedRow.AddToClassList("hb-log-row-selected");
-
-            // 디테일 패널이 숨겨져 있었다면 자동으로 표시
-            if (isDetailCollapsed)
-            {
-                SetDetailCollapsed(false);
-            }
-
-            if (detailLabel != null)
-            {
-                string tagInfo = !string.IsNullOrEmpty(capturedEntry.Tag) ? $" [{capturedEntry.Tag}]" : "";
-                string details = $"[{capturedEntry.LogType}]{tagInfo} {capturedEntry.TimeString}\n{capturedEntry.Message}";
-
-                string cleanedStack = HLogCore.FilterStackTrace(capturedEntry.StackTrace);
-                if (!string.IsNullOrEmpty(cleanedStack))
-                {
-                    details += $"\n\n--- Stack Trace ---\n{cleanedStack}";
-                }
-                detailLabel.text = details;
-            }
-        });
-
-        bool isVisible = EvaluateLogVisibility(entry);
-        row.style.display = isVisible ? DisplayStyle.Flex : DisplayStyle.None;
-
-        createdLogRows.Enqueue(row);
-        lastLogRow = row;
-        logScrollView.Add(row);
-
-        return row;
     }
 
     private void ToggleDetailSize()
@@ -1915,48 +2100,6 @@ public class HB_InGameConsoleUI : MonoBehaviour
         {
             GUIUtility.systemCopyBuffer = detailLabel.text;
         }
-    }
-
-    private void ApplyFilterToVisibleLogs()
-    {
-        foreach (var row in createdLogRows)
-        {
-            if (row.userData is HLogCore.LogEntry entry)
-            {
-                bool visible = EvaluateLogVisibility(entry);
-                row.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-        }
-    }
-
-    private bool EvaluateLogVisibility(HLogCore.LogEntry entry)
-    {
-        if (!IsLogTypeVisible(entry.LogType, currentFilter))
-            return false;
-
-        if (!string.IsNullOrEmpty(currentTagFilter))
-        {
-            if (!string.Equals(entry.Tag, currentTagFilter, StringComparison.OrdinalIgnoreCase))
-                return false;
-        }
-
-        if (!string.IsNullOrEmpty(searchTerm))
-        {
-            bool contains = entry.RawMessage.IndexOf(searchTerm, StringComparison.OrdinalIgnoreCase) >= 0;
-            if (isExcludeSearch ? contains : !contains)
-                return false;
-        }
-
-        return true;
-    }
-
-    private bool IsLogTypeVisible(LogType type, LogFilter filter)
-    {
-        if (filter == LogFilter.All) return true;
-        if (filter == LogFilter.Info && type == LogType.Log) return true;
-        if (filter == LogFilter.Warning && type == LogType.Warning) return true;
-        if (filter == LogFilter.Error && (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)) return true;
-        return false;
     }
 
     private void UpdateOpenButtonText(int count)
