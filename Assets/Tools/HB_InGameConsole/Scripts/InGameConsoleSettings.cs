@@ -18,10 +18,23 @@ namespace InGameConsoleSystem
     public class InGameConsoleSettings : ScriptableObject
     {
         /// <summary>
-        /// 사용 프로젝트의 설정 (Assets/Resources). 패키지는 UPM으로 설치되면 읽기 전용이라 사용자 설정은 별도 에셋으로 둔다.
+        /// 설정 원본 (사용 프로젝트). Resources 밖이라 빌드에 그냥 들어가지 않는다 (Editor 폴더).
+        /// USE_HLOG가 켜진 빌드에서만 빌드 처리기가 임시 Resources 사본(<see cref="ResourcesName"/>)을 만들어 넣는다.
+        /// 패키지는 UPM으로 설치되면 읽기 전용이라 사용자 설정은 프로젝트에 둔다.
         /// </summary>
+        public const string EditorAssetPath = "Assets/Editor/HBInGameConsole/HB_InGameConsoleSettings.asset";
+        /// <summary>빌드에 넣는 사본의 Resources 이름 (플레이어가 읽음)</summary>
+        public const string ResourcesName = "HB_InGameConsoleSettings";
+        /// <summary>1.3 이하의 위치. 에디터가 열리거나 빌드할 때 <see cref="EditorAssetPath"/>로 옮긴다</summary>
+        public const string LegacyAssetPath = "Assets/Resources/HB_InGameConsoleUserSettings.asset";
+        /// <summary>빌드 처리기의 임시 폴더 (빌드 중에만 있음). 에디터 빌드 처리기도 이 값을 쓴다</summary>
+        internal const string BuildTempRoot = "Assets/HBInGameConsoleBuildTemp";
+
+        [System.Obsolete("설정은 Resources 밖 EditorAssetPath로 옮겼습니다. EditorAssetPath를 쓰세요.")]
+        public const string UserAssetPath = EditorAssetPath;
+
+        [System.Obsolete("설정은 Resources로 읽지 않습니다 (빌드 사본 이름은 ResourcesName).")]
         public const string UserResourcePath = "HB_InGameConsoleUserSettings";
-        public const string UserAssetPath = "Assets/Resources/" + UserResourcePath + ".asset";
 
         private static InGameConsoleSettings s_Instance;
 
@@ -48,8 +61,13 @@ namespace InGameConsoleSystem
         [Range(0.5f, 2f)]
         [SerializeField] private float uiScale = 1f;
 
-        [Header("Resources")]
+        [Header("UI Assets")]
+        [Tooltip("콘솔 UXML. 비우면 패키지 기본값")]
         [SerializeField] private VisualTreeAsset consoleVisualTree;
+        [Tooltip("콘솔 USS. 비우면 패키지 기본값")]
+        [SerializeField] private StyleSheet consoleStyleSheet;
+        [Tooltip("패널 설정에 테마가 비어 있을 때 채울 테마. 비우면 패키지 기본값")]
+        [SerializeField] private ThemeStyleSheet themeStyleSheet;
         [SerializeField] private PanelSettings panelSettings;
 
         public ConsoleInitMode InitMode
@@ -94,6 +112,18 @@ namespace InGameConsoleSystem
             set => consoleVisualTree = value;
         }
 
+        public StyleSheet ConsoleStyleSheet
+        {
+            get => consoleStyleSheet;
+            set => consoleStyleSheet = value;
+        }
+
+        public ThemeStyleSheet ThemeStyleSheet
+        {
+            get => themeStyleSheet;
+            set => themeStyleSheet = value;
+        }
+
         public PanelSettings PanelSettings
         {
             get => panelSettings;
@@ -106,27 +136,52 @@ namespace InGameConsoleSystem
             {
                 if (s_Instance == null)
                 {
-                    // 사용자 설정이 없으면 코드 기본값 (패키지에 .asset을 두지 않음: 상위 Unity 버전 직렬화 호환 문제).
-                    // 에디터도 빌드와 같은 경로(Resources)만 읽는다. 다른 위치의 에셋을 에디터에서만 쓰면 빌드 동작이 달라진다.
-                    s_Instance = Resources.Load<InGameConsoleSettings>(UserResourcePath);
 #if UNITY_EDITOR
+                    // 에디터 Play Mode: Resources 사본은 빌드 중에만 있다. 원본을 바로 읽는다
+                    s_Instance = UnityEditor.AssetDatabase.LoadAssetAtPath<InGameConsoleSettings>(EditorAssetPath);
                     if (s_Instance == null)
                     {
                         WarnMisplacedSettingsOnce();
                     }
+#else
+                    s_Instance = Resources.Load<InGameConsoleSettings>(ResourcesName);
 #endif
                     if (s_Instance == null)
                     {
+                        // 설정이 없으면 코드 기본값 (패키지에 .asset을 두지 않음: 상위 Unity 버전 직렬화 호환 문제).
+                        // UXML · USS · 테마는 에디터에서는 패키지 기본값을 찾아 쓰고, 빌드에서는 빌드 처리기가 사본에 채운다
                         s_Instance = CreateInstance<InGameConsoleSettings>();
                         s_Instance.name = "InGameConsoleSettings";
-                        // VisualTree/PanelSettings는 비워 두면 InGameConsole이 패키지 기본값(UXML, 코드 생성 PanelSettings)을 사용
                     }
                 }
                 return s_Instance;
             }
         }
 
+        // 패키지 기본 UI 에셋 (UI 폴더). 런타임은 설정의 직렬화 참조로만 읽고, 이 GUID는 에디터에서만 쓴다
+        internal const string DefaultVisualTreeGuid = "9d2ac7e01bc143b4af6183952912f762";
+        internal const string DefaultStyleSheetGuid = "74617df47f024b6c958bdb5ab6e704d2";
+        internal const string DefaultThemeGuid = "e1a0c8423f5b4976a479d20c78a3e901";
+
 #if UNITY_EDITOR
+        internal static T LoadPackageDefault<T>(string guid) where T : Object
+        {
+            string path = UnityEditor.AssetDatabase.GUIDToAssetPath(guid);
+            return string.IsNullOrEmpty(path) ? null : UnityEditor.AssetDatabase.LoadAssetAtPath<T>(path);
+        }
+
+        /// <summary>비어 있는 UXML · USS · 테마 참조를 패키지 기본값으로 채운다 (빌드 사본에 쓴다). 바꾼 것이 있으면 true</summary>
+        internal bool FillPackageDefaults()
+        {
+            bool changed = false;
+            if (consoleVisualTree == null) { consoleVisualTree = LoadPackageDefault<VisualTreeAsset>(DefaultVisualTreeGuid); changed |= consoleVisualTree != null; }
+            if (consoleStyleSheet == null) { consoleStyleSheet = LoadPackageDefault<StyleSheet>(DefaultStyleSheetGuid); changed |= consoleStyleSheet != null; }
+            if (themeStyleSheet == null) { themeStyleSheet = LoadPackageDefault<ThemeStyleSheet>(DefaultThemeGuid); changed |= themeStyleSheet != null; }
+            return changed;
+        }
+
+        internal bool HasAllUiAssets => consoleVisualTree != null && consoleStyleSheet != null && themeStyleSheet != null;
+
         private static bool s_WarnedMisplaced;
 
         private static void WarnMisplacedSettingsOnce()
@@ -135,11 +190,16 @@ namespace InGameConsoleSystem
             s_WarnedMisplaced = true;
 
             string[] guids = UnityEditor.AssetDatabase.FindAssets("t:InGameConsoleSettings");
-            if (guids == null || guids.Length == 0) return;
-
-            string path = UnityEditor.AssetDatabase.GUIDToAssetPath(guids[0]);
-            Debug.LogWarning($"[InGameConsole] 설정 에셋 '{path}'은(는) 빌드에서 읽히지 않는 위치라 사용하지 않습니다. " +
-                             $"'{UserAssetPath}'로 옮기세요 (Tools > HB > In-Game Console > Settings).");
+            if (guids == null) return;
+            foreach (string guid in guids)
+            {
+                string path = UnityEditor.AssetDatabase.GUIDToAssetPath(guid);
+                // 빌드 중 임시 사본 · 옛 위치(곧 옮겨짐)는 알리지 않는다
+                if (path.StartsWith(BuildTempRoot + "/", System.StringComparison.Ordinal) || path == LegacyAssetPath) continue;
+                Debug.LogWarning($"[InGameConsole] 설정 에셋 '{path}'은(는) 읽는 위치가 아니라 사용하지 않습니다. " +
+                                 $"'{EditorAssetPath}'로 옮기세요 (Tools > HB > In-Game Console > Settings).");
+                return;
+            }
         }
 #endif
 
