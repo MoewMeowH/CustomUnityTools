@@ -40,7 +40,45 @@ public static class HLogCore
         public LogType LogType { get; private set; }
         public DateTime Timestamp { get; private set; }
 
-        public string TimeString => Timestamp.ToString("HH:mm:ss");
+        // 목록을 스크롤할 때마다 다시 만들지 않도록 처음 쓸 때 한 번만 만든다 (여러 스레드가 동시에 만들어도 같은 값)
+        private string m_TimeString;
+        private string m_SingleLine;
+
+        public string TimeString => m_TimeString ??= Timestamp.ToString("HH:mm:ss");
+
+        /// <summary>목록 한 줄에 보일 메시지: 첫 줄만, 길면 자름 (전체는 Message)</summary>
+        internal string SingleLineMessage => m_SingleLine ??= MakeSingleLine(Message);
+
+        private const int MaxSingleLineLength = 300;
+
+        internal static string MakeSingleLine(string message)
+        {
+            if (string.IsNullOrEmpty(message)) return string.Empty;
+
+            // 앞쪽 빈 줄 · 공백은 건너뛴다 ("\n=== Report ===" 같은 로그도 내용이 보이게)
+            int start = 0;
+            while (start < message.Length && char.IsWhiteSpace(message[start])) start++;
+            if (start == message.Length) return string.Empty;
+
+            // 한 줄짜리 큰 메시지(JSON 등)를 끝까지 훑지 않도록 보일 길이 안에서만 줄바꿈을 찾는다
+            int scan = Math.Min(message.Length - start, MaxSingleLineLength + 1);
+            int end = message.IndexOfAny(LineBreaks, start, scan);
+            bool more;
+            if (end >= 0)
+            {
+                more = true;
+            }
+            else
+            {
+                end = start + Math.Min(message.Length - start, MaxSingleLineLength);
+                more = end < message.Length;
+            }
+            if (!more && start == 0) return message;
+            string line = message.Substring(start, end - start).TrimEnd();
+            return more ? line + " ..." : line;
+        }
+
+        private static readonly char[] LineBreaks = { '\r', '\n' };
 
         public LogEntry(string message, string stackTrace, LogType logType)
             : this(message, stackTrace, logType, DateTime.Now, null)
@@ -189,7 +227,12 @@ public static class HLogCore
     /// <summary>IsLogEnabled가 바뀔 때 (메인 스레드)</summary>
     public static event Action<bool> OnLogEnableChanged { add => s_LogEnableChanged.Add(value); remove => s_LogEnableChanged.Remove(value); }
 
-    private const int MaxLogCount = 1000;
+    /// <summary>보관 로그 개수 기본값 (설정 에셋 Max Log Count의 기본값)</summary>
+    public const int DefaultMaxLogCount = 5000;
+    public const int MinMaxLogCount = 100;
+    public const int MaxMaxLogCount = 20000;
+
+    internal static int ClampMaxLogCount(int value) => Math.Max(MinMaxLogCount, Math.Min(MaxMaxLogCount, value));
 
     private static readonly ConcurrentDictionary<string, LogChannel> s_ChannelCache = new ConcurrentDictionary<string, LogChannel>(StringComparer.OrdinalIgnoreCase);
 
@@ -225,7 +268,11 @@ public static class HLogCore
 
     // 기록: 고정 크기 링 버퍼. s_Lock 안에서만 바뀐다 (읽기 API가 다른 스레드에서 불릴 수 있으므로)
     private static readonly object s_Lock = new object();
-    private static readonly LogEntry[] s_Ring = new LogEntry[MaxLogCount];
+    // 크기를 바꾸면(MaxLogCount) 새 배열로 바꾼다. 다른 스레드는 s_Capacity만 잠금 없이 읽는다
+    private static LogEntry[] s_Ring = new LogEntry[DefaultMaxLogCount];
+    private static int s_Capacity = DefaultMaxLogCount;
+    // 설정 에셋 값은 세션마다 처음 Initialize 때 한 번만 넣는다 (Shutdown 뒤 다시 시작해도 코드에서 바꾼 값을 유지)
+    private static bool s_CapacityFromSettingsApplied;
     private static int s_RingHead; // 가장 오래된 항목의 위치
     private static int s_RingCount;
     private static int s_InfoCount;
@@ -267,7 +314,6 @@ public static class HLogCore
     private static readonly Queue<string> s_PendingTags = new Queue<string>();
 
     // 프레임당 처리 예산 (모든 Flush 진입점이 공유)
-    private const int MaxFlushLogsPerFrame = MaxLogCount;
     private const int MaxFlushTagsPerFrame = 64;
     private static int s_BudgetKey = int.MinValue;
     private static int s_LogBudget;
@@ -381,6 +427,7 @@ public static class HLogCore
         FlushPendingLogs,
         ConsoleUI,
         AddExternalEntry,
+        SetMaxLogCount,
         Count
     }
 
@@ -432,7 +479,7 @@ public static class HLogCore
                 var copy = new LogEntry[s_RingCount];
                 for (int i = 0; i < s_RingCount; i++)
                 {
-                    copy[i] = s_Ring[(s_RingHead + i) % MaxLogCount];
+                    copy[i] = s_Ring[(s_RingHead + i) % s_Ring.Length];
                 }
                 return copy;
             }
@@ -440,6 +487,28 @@ public static class HLogCore
             return Array.Empty<LogEntry>();
 #endif
         }
+    }
+
+    /// <summary>
+    /// 보관하는 로그 최대 개수 (<see cref="MinMaxLogCount"/>~<see cref="MaxMaxLogCount"/>). 넘치면 오래된 것부터 버립니다.
+    /// 처음 값은 설정 에셋의 Max Log Count (세션의 첫 Initialize 때 — 그 전에 코드로 넣었으면 코드 값). 줄이면 오래된 로그부터 버립니다 (이벤트 없음 — 콘솔 UI는 다음 로그 · 다시 열 때 맞춤).
+    /// 읽기는 어느 스레드에서나, 설정은 메인 스레드 전용. USE_HLOG가 없으면 0이고 설정해도 아무것도 하지 않습니다.
+    /// </summary>
+    public static int MaxLogCount
+    {
+#if USE_HLOG
+        get => Volatile.Read(ref s_Capacity);
+        set
+        {
+            if (!RequireMainThread(MainThreadApi.SetMaxLogCount)) return;
+            // 코드에서 넣은 값이 이긴다: 그 뒤 첫 Initialize가 설정 에셋 값으로 덮지 않게
+            s_CapacityFromSettingsApplied = true;
+            SetCapacity(ClampMaxLogCount(value));
+        }
+#else
+        get => 0;
+        set { }
+#endif
     }
 
     /// <summary>
@@ -590,6 +659,7 @@ public static class HLogCore
         s_BudgetKey = int.MinValue;
         s_IsFlushing = false;
         s_IsPolling = false;
+        s_CapacityFromSettingsApplied = false;
         // 도메인 리로드를 꺼도 플레이마다 같은 시작 상태가 되도록
         Volatile.Write(ref s_IsLogEnabled, true);
     }
@@ -646,6 +716,13 @@ public static class HLogCore
         {
             if (s_IsRunning) return;
             s_IsRunning = true;
+        }
+
+        if (!s_CapacityFromSettingsApplied)
+        {
+            s_CapacityFromSettingsApplied = true;
+            var settings = InGameConsoleSystem.InGameConsoleSettings.Instance;
+            SetCapacity(ClampMaxLogCount(settings != null ? settings.MaxLogCount : DefaultMaxLogCount));
         }
 
 #if UNITY_EDITOR
@@ -1150,7 +1227,7 @@ public static class HLogCore
             if (!s_IsRunning) return;
 
             // 처리 시스템이 빠진 경우에도 무한히 커지지 않도록 가장 오래된 것부터 버린다
-            if (s_PendingLogs.Count >= MaxLogCount)
+            if (s_PendingLogs.Count >= Volatile.Read(ref s_Capacity))
             {
                 s_PendingLogs.Dequeue();
             }
@@ -1179,15 +1256,15 @@ public static class HLogCore
             // Clear/Shutdown 이후에 도착한 이전 세대 로그는 기록하지 않는다
             if (generation != Volatile.Read(ref s_LogGeneration)) return;
 
-            if (s_RingCount == MaxLogCount)
+            if (s_RingCount == s_Ring.Length)
             {
                 UpdateLogCountsLocked(s_Ring[s_RingHead], -1);
                 s_Ring[s_RingHead] = entry;
-                s_RingHead = (s_RingHead + 1) % MaxLogCount;
+                s_RingHead = (s_RingHead + 1) % s_Ring.Length;
             }
             else
             {
-                s_Ring[(s_RingHead + s_RingCount) % MaxLogCount] = entry;
+                s_Ring[(s_RingHead + s_RingCount) % s_Ring.Length] = entry;
                 s_RingCount++;
             }
             UpdateLogCountsLocked(entry, 1);
@@ -1219,6 +1296,32 @@ public static class HLogCore
         s_WarningCount = 0;
         s_ErrorCount = 0;
         s_UntaggedCount = 0;
+    }
+
+    /// <summary>링 버퍼 크기를 바꾼다. 최신 로그부터 새 크기만큼 남긴다. 메인 스레드.</summary>
+    private static void SetCapacity(int capacity)
+    {
+        lock (s_Lock)
+        {
+            if (capacity == s_Ring.Length) return;
+
+            int keep = Math.Min(s_RingCount, capacity);
+            int drop = s_RingCount - keep;
+            var next = new LogEntry[capacity];
+            for (int i = 0; i < drop; i++)
+            {
+                UpdateLogCountsLocked(s_Ring[(s_RingHead + i) % s_Ring.Length], -1);
+            }
+            for (int i = 0; i < keep; i++)
+            {
+                next[i] = s_Ring[(s_RingHead + drop + i) % s_Ring.Length];
+            }
+
+            s_Ring = next;
+            s_RingHead = 0;
+            s_RingCount = keep;
+            Volatile.Write(ref s_Capacity, capacity);
+        }
     }
 
     private static void UpdateLogCountsLocked(LogEntry entry, int delta)
@@ -1284,7 +1387,7 @@ public static class HLogCore
 #endif
         if (key == s_BudgetKey) return;
         s_BudgetKey = key;
-        s_LogBudget = MaxFlushLogsPerFrame;
+        s_LogBudget = Volatile.Read(ref s_Capacity);
         s_TagBudget = MaxFlushTagsPerFrame;
     }
 

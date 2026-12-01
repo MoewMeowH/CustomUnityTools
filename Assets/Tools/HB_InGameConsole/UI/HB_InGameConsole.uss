@@ -282,7 +282,7 @@
     margin-bottom: 2px;
 }
 
-/* 좁은 화면: 검색 줄 / 태그 줄로 나눈다. 태그 바 · 로그 가로 스크롤바는 코드가 숨긴다 (ScrollerVisibility) */
+/* 좁은 화면: 검색 줄 / 태그 버튼 줄로 나눈다 */
 .hb-narrow .hb-sub-toolbar {
     flex-direction: column;
     align-items: stretch;
@@ -296,8 +296,8 @@
     margin-bottom: 4px;
 }
 
-.hb-narrow .hb-tag-scroll {
-    flex-grow: 0;
+.hb-narrow .hb-tag-filter-btn {
+    align-self: flex-start;
 }
 
 .hb-narrow .hb-header-bar > .hb-close-btn {
@@ -358,14 +358,85 @@
     font-size: 10px;
 }
 
-.hb-tag-scroll {
-    flex-grow: 1;
-    height: 26px;
+/* 태그 필터 버튼 + 누르면 뜨는 목록 (콘솔 창 안 절대 위치) */
+.hb-tag-filter-btn {
+    flex-shrink: 0;
+    height: 24px;
+    padding-left: 10px;
+    padding-right: 10px;
 }
 
-.hb-tag-scroll .unity-scroll-view__content-container {
+.hb-tag-filter-open {
+    border-color: rgb(60, 125, 220);
+}
+
+.hb-tag-popup {
+    position: absolute;
+    width: 300px;
+    max-height: 60%;
+    padding-left: 6px;
+    padding-right: 6px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    background-color: rgb(22, 24, 30);
+    border-width: 1px;
+    border-color: rgb(60, 66, 82);
+    border-radius: 4px;
+}
+
+.hb-tag-popup-search {
+    flex-grow: 0;
+    flex-shrink: 0;
+    height: 28px;
+    margin-bottom: 4px;
+}
+
+.hb-tag-popup-buttons {
+    flex-direction: row;
+    flex-shrink: 0;
+    margin-bottom: 4px;
+}
+
+.hb-tag-popup-list {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0px;
+}
+
+.hb-tag-popup-row {
     flex-direction: row;
     align-items: center;
+    flex-shrink: 0;
+}
+
+.hb-tag-popup-item {
+    flex-grow: 1;
+    margin-left: 0;
+    margin-right: 0;
+    min-height: 28px;
+}
+
+.hb-tag-popup-only {
+    flex-shrink: 0;
+    margin-left: 4px;
+}
+
+.hb-tag-popup-item > .unity-toggle__input {
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+}
+
+.hb-tag-popup-item .unity-toggle__text,
+.hb-tag-popup-item .unity-label {
+    color: rgb(215, 220, 232);
+    font-size: 12px;
+}
+
+.hb-tag-popup-empty {
+    color: rgb(130, 136, 150);
+    font-size: 11px;
+    padding-top: 4px;
+    padding-bottom: 4px;
 }
 
 .hb-tag-btn {
@@ -461,13 +532,14 @@
 }
 
 /* 로그 아이템 */
+/* 한 줄 높이는 고정: 가상화 목록의 줄 높이(코드 LogRowHeight 36)와 같아야 한다. 줄 사이 여백(margin)을 두면 위치 계산이 어긋난다 */
 .hb-log-row {
     flex-direction: row;
+    align-items: center;
+    height: 36px;
+    overflow: hidden;
     padding-left: 8px;
     padding-right: 8px;
-    padding-top: 5px;
-    padding-bottom: 5px;
-    margin-bottom: 2px;
     background-color: rgba(30, 32, 38, 0.7);
     border-bottom-width: 1px;
     border-bottom-color: rgba(48, 52, 62, 0.4);
@@ -484,6 +556,12 @@
 .hb-log-row-selected {
     background-color: rgba(52, 72, 108, 0.9);
     border-bottom-color: rgb(75, 105, 155);
+}
+
+.hb-log-time,
+.hb-log-type-tag,
+.hb-log-channel-tag {
+    flex-shrink: 0;
 }
 
 .hb-log-time {
@@ -511,10 +589,15 @@
     -unity-font-style: bold;
 }
 
+/* 한 줄만 (긴 메시지는 ... — 전체는 아래 상세 패널) */
 .hb-log-message {
     flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
     font-size: 12px;
-    white-space: normal;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* 로그 타입별 색상 */

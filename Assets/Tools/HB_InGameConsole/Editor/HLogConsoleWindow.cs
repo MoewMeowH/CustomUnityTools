@@ -375,7 +375,7 @@ namespace InGameConsoleSystem.Editor
 
         private void UpdateFilteredLogs()
         {
-            // 따라가기를 멈춘 채 보고 있으면, 기록이 1000줄을 넘어 위쪽 줄이 지워질 때 보던 줄이 위로 밀린다
+            // 따라가기를 멈춘 채 보고 있으면, 기록이 상한(Max Log Count)을 넘어 위쪽 줄이 지워질 때 보던 줄이 위로 밀린다
             // → 보던 맨 위 줄을 기준으로 잡아 두었다가 목록을 다시 만든 뒤 스크롤을 그만큼 보정한다
             HLogCore.LogEntry scrollAnchor = null;
             int scrollAnchorIndex = -1;
@@ -767,7 +767,7 @@ namespace InGameConsoleSystem.Editor
             float viewHeight = Mathf.Max(listHeight, 80f);
             logScroll = EditorGUILayout.BeginScrollView(logScroll, GUILayout.Height(viewHeight));
 
-            // 전체 높이만 한 번에 잡고 보이는 행만 그린다 (최대 1000행을 이벤트마다 그리지 않도록)
+            // 전체 높이만 한 번에 잡고 보이는 행만 그린다 (최대 Max Log Count 행을 이벤트마다 그리지 않도록)
             Rect contentRect = GUILayoutUtility.GetRect(0f, filteredLogs.Count * LogRowHeight, GUILayout.ExpandWidth(true));
             int firstVisible = Mathf.Max(0, Mathf.FloorToInt((logScroll.y - contentRect.y) / LogRowHeight));
             int lastVisible = Mathf.Min(filteredLogs.Count - 1, Mathf.CeilToInt((logScroll.y - contentRect.y + viewHeight) / LogRowHeight));
