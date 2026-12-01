@@ -142,16 +142,7 @@ namespace InGameConsoleSystem.Editor
 
         public void OnPreprocessBuild(BuildReport report)
         {
-            // Dedicated Server 빌드는 Standalone 그룹이지만 Server 심볼을 쓴다 (빌드 리포트로는 서브타깃을 읽지 않고 에디터의 현재 설정을 본다)
-            var target = report.summary.platformGroup == BuildTargetGroup.Standalone
-                         && EditorUserBuildSettings.standaloneBuildSubtarget == StandaloneBuildSubtarget.Server
-                ? NamedBuildTarget.Server
-                : NamedBuildTarget.FromBuildTargetGroup(report.summary.platformGroup);
-            PlayerSettings.GetScriptingDefineSymbols(target, out string[] defines);
-            var all = new HashSet<string>(defines, StringComparer.Ordinal);
-            var profile = BuildProfile.GetActiveBuildProfile();
-            if (profile != null && profile.scriptingDefines != null)
-                all.UnionWith(profile.scriptingDefines);
+            var all = HLogBuildDefines.Collect(report);
 
             bool development = (report.summary.options & BuildOptions.Development) != 0;
             if (IsReleaseWithHLog(development, all, out string reason))

@@ -33,9 +33,22 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_InGameCon
 ### 콘솔 설정 에셋
 
 - 패키지에는 설정 에셋이 없고, 에셋이 없으면 코드에 있는 기본값을 씁니다 (InitMode, AutoCreateUI 등).
-- `Tools > HB > In-Game Console > Settings` 메뉴를 실행하면 기본값으로 채운 `Assets/Resources/HB_InGameConsoleUserSettings.asset`이 생성됩니다.
-  이 에셋이 있으면 그 값을 씁니다.
-- 에디터와 빌드 모두 이 경로의 에셋만 읽습니다 (다른 위치에 있으면 에디터에서 경고).
+- `Tools > HB > In-Game Console > Settings` 메뉴를 실행하면 기본값으로 채운 `Assets/Editor/HBInGameConsole/HB_InGameConsoleSettings.asset`이 생성됩니다.
+  이 에셋이 있으면 그 값을 씁니다. 에디터와 빌드 모두 이 경로의 에셋만 읽습니다 (다른 위치에 있으면 에디터에서 경고).
+- 빌드에 들어가는 조건: 설정 에셋과 콘솔 UI 에셋(UXML · USS · 기본 테마)은 `Resources` 밖에 있어 그냥은 빌드에 들어가지 않습니다.
+  빌드의 심볼(플랫폼 심볼 + 활성 Build Profile 심볼)에 `USE_HLOG`가 있을 때만 빌드 처리기가 설정 사본을 임시 폴더
+  `Assets/HBInGameConsoleBuildTemp/Resources/`에 만들어 넣고(사본의 빈 UI 참조는 패키지 기본값으로 채움 → UI 에셋도 같이 들어감),
+  빌드가 끝나면(실패해도) 지웁니다. `PlayerSettings`(Preloaded Assets 등)는 바꾸지 않습니다.
+  - `USE_HLOG` 빌드인데 설정 에셋이 없으면 기본값으로 만들고 경고합니다 — 프로젝트에 같이 커밋하세요.
+  - `USE_HLOG`가 없는 빌드(출시 빌드)에는 설정 · UI 에셋이 들어가지 않습니다.
+  - 남은 임시 폴더(에디터 강제 종료 등)는 다음 에디터 시작 때 지웁니다. 빌드 결과만 바꾸고 심볼을 나중에 넣는 식으로 빌드 처리기를 거치지 않으면 콘솔 UI가 뜨지 않습니다 (오류 로그 한 번).
+- 1.3 이하에서 옮기기: 옛 `Assets/Resources/HB_InGameConsoleUserSettings.asset`은 에디터를 열 때(또는 빌드할 때) 새 위치로 자동으로 옮깁니다.
+  GUID가 그대로라 참조는 깨지지 않습니다. 새 위치에 이미 에셋이 있으면 옮기지 않고 옛 에셋을 지우라고 경고합니다 (Resources 안이라 모든 빌드에 들어가므로).
+  옛 에셋이 Resources에 남아 있으면 빌드마다 알립니다 (`USE_HLOG`가 없는 빌드는 오류 로그 — 빌드는 막지 않음).
+  - 코드에서 `Resources.Load("HB_InGameConsoleUserSettings")`로 설정을 직접 읽던 경우 옮긴 뒤에는 읽히지 않습니다 — `InGameConsoleSettings.Instance`를 쓰세요.
+  - 프로젝트 Resources에 패키지와 같은 이름(`HB_InGameConsole` · `HB_DefaultRuntimeTheme`)의 UXML · USS · 테마를 두어 바꾸던 방법은 더 이상 쓰이지 않습니다 — 설정의 `Console Visual Tree` · `Console Style Sheet` · `Theme Style Sheet`에 지정하세요.
+- 설정에 지정하는 커스텀 UXML · USS · 테마 · PanelSettings는 `Editor` 폴더 밖에 두세요 (설정 원본만 Editor 폴더에 둡니다).
+- `USE_HLOG`를 `BuildPlayerOptions.extraScriptingDefines`로 넘기는 빌드 스크립트는 빌드 처리기가 그 심볼을 볼 수 없습니다 — 환경 변수 `HB_IGC_INCLUDE=1`을 함께 설정하세요 (HB_Build는 PlayerSettings를 쓰므로 해당되지 않음).
 
 ### asmdef를 쓰는 프로젝트
 
@@ -52,7 +65,9 @@ LogChannel Generator 설정에서 출력 폴더를 해당 asmdef 폴더 안으�
 | `Show Fps Graph` | 켬 | 좌상단 FPS · 프레임타임 그래프 위젯의 처음 표시 여부입니다. |
 | `Auto Scroll` | 켬 | 로그 목록 자동 스크롤의 처음 값입니다. |
 | `Ui Scale` | 1 | 콘솔 크기 배수(0.5~2). `Panel Settings`를 비워 둘 때만 적용됩니다 (아래 설명). |
-| `Console Visual Tree` | 비움 | 콘솔 UXML을 바꿀 때 지정합니다. 비우면 패키지의 `Resources/HB_InGameConsole.uxml`을 씁니다. |
+| `Console Visual Tree` | 비움 | 콘솔 UXML을 바꿀 때 지정합니다. 비우면 패키지의 `UI/HB_InGameConsole.uxml`을 씁니다. |
+| `Console Style Sheet` | 비움 | 콘솔 USS를 바꿀 때 지정합니다. 비우면 패키지의 `UI/HB_InGameConsole.uss`를 씁니다. |
+| `Theme Style Sheet` | 비움 | 패널 설정에 테마가 비어 있을 때 채울 테마. 비우면 패키지의 `UI/HB_DefaultRuntimeTheme.tss`를 씁니다. |
 | `Panel Settings` | 비움 | 콘솔 패널 설정을 바꿀 때 지정합니다 (아래 설명) |
 
 - `Init Mode`

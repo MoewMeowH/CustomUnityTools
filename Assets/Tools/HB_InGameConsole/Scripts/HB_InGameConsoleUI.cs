@@ -344,19 +344,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
                 else if (settings != null && settings.ConsoleVisualTree != null)
                     panelRenderer.visualTreeAsset = settings.ConsoleVisualTree;
                 else
-                    panelRenderer.visualTreeAsset = Resources.Load<VisualTreeAsset>("HB_InGameConsole");
-
-#if UNITY_EDITOR
-                if (panelRenderer.visualTreeAsset == null)
-                {
-                    string[] vGuids = UnityEditor.AssetDatabase.FindAssets("HB_InGameConsole t:VisualTreeAsset");
-                    if (vGuids != null && vGuids.Length > 0)
-                    {
-                        string path = UnityEditor.AssetDatabase.GUIDToAssetPath(vGuids[0]);
-                        panelRenderer.visualTreeAsset = UnityEditor.AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(path);
-                    }
-                }
-#endif
+                    panelRenderer.visualTreeAsset = InGameConsole.ResolveVisualTree(settings);
             }
 
             if (panelRenderer.panelSettings == null)
@@ -380,19 +368,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
                 else if (settings != null && settings.ConsoleVisualTree != null)
                     uiDocument.visualTreeAsset = settings.ConsoleVisualTree;
                 else
-                    uiDocument.visualTreeAsset = Resources.Load<VisualTreeAsset>("HB_InGameConsole");
-
-#if UNITY_EDITOR
-                if (uiDocument.visualTreeAsset == null)
-                {
-                    string[] vGuids = UnityEditor.AssetDatabase.FindAssets("HB_InGameConsole t:VisualTreeAsset");
-                    if (vGuids != null && vGuids.Length > 0)
-                    {
-                        string path = UnityEditor.AssetDatabase.GUIDToAssetPath(vGuids[0]);
-                        uiDocument.visualTreeAsset = UnityEditor.AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(path);
-                    }
-                }
-#endif
+                    uiDocument.visualTreeAsset = InGameConsole.ResolveVisualTree(settings);
             }
 
             if (uiDocument.panelSettings == null)
@@ -430,18 +406,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
     {
         if (rootElement == null) return;
 
-        StyleSheet uss = Resources.Load<StyleSheet>("HB_InGameConsole");
-#if UNITY_EDITOR
-        if (uss == null)
-        {
-            string[] ussGuids = UnityEditor.AssetDatabase.FindAssets("HB_InGameConsole t:StyleSheet");
-            if (ussGuids != null && ussGuids.Length > 0)
-            {
-                string path = UnityEditor.AssetDatabase.GUIDToAssetPath(ussGuids[0]);
-                uss = UnityEditor.AssetDatabase.LoadAssetAtPath<StyleSheet>(path);
-            }
-        }
-#endif
+        StyleSheet uss = InGameConsole.ResolveStyleSheet(InGameConsoleSettings.Instance);
         if (uss != null && !rootElement.styleSheets.Contains(uss))
         {
             rootElement.styleSheets.Add(uss);

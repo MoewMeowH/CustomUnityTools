@@ -170,22 +170,57 @@ public static partial class InGameConsole
         return GetDefaultPanelSettings();
     }
 
+    // 런타임은 Resources를 쓰지 않는다: UXML · USS · 테마는 설정 에셋의 직렬화 참조로만 읽는다
+    // (빌드에서는 빌드 처리기가 사본의 빈 참조를 패키지 기본값으로 채움, 에디터에서는 패키지 기본값을 GUID로 찾음)
     internal static VisualTreeAsset ResolveVisualTree(InGameConsoleSettings settings)
     {
         if (settings != null && settings.ConsoleVisualTree != null)
             return settings.ConsoleVisualTree;
-
-        var tree = Resources.Load<VisualTreeAsset>("HB_InGameConsole");
 #if UNITY_EDITOR
-        if (tree == null)
-        {
-            string[] guids = UnityEditor.AssetDatabase.FindAssets("HB_InGameConsole t:VisualTreeAsset");
-            if (guids != null && guids.Length > 0)
-                tree = UnityEditor.AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(UnityEditor.AssetDatabase.GUIDToAssetPath(guids[0]));
-        }
+        return InGameConsoleSettings.LoadPackageDefault<VisualTreeAsset>(InGameConsoleSettings.DefaultVisualTreeGuid);
+#else
+        WarnMissingUiAssetsOnce();
+        return null;
 #endif
-        return tree;
     }
+
+    internal static StyleSheet ResolveStyleSheet(InGameConsoleSettings settings)
+    {
+        if (settings != null && settings.ConsoleStyleSheet != null)
+            return settings.ConsoleStyleSheet;
+#if UNITY_EDITOR
+        return InGameConsoleSettings.LoadPackageDefault<StyleSheet>(InGameConsoleSettings.DefaultStyleSheetGuid);
+#else
+        WarnMissingUiAssetsOnce();
+        return null;
+#endif
+    }
+
+    internal static ThemeStyleSheet ResolveTheme(InGameConsoleSettings settings)
+    {
+        if (settings != null && settings.ThemeStyleSheet != null)
+            return settings.ThemeStyleSheet;
+#if UNITY_EDITOR
+        return InGameConsoleSettings.LoadPackageDefault<ThemeStyleSheet>(InGameConsoleSettings.DefaultThemeGuid);
+#else
+        WarnMissingUiAssetsOnce();
+        return null;
+#endif
+    }
+
+#if !UNITY_EDITOR
+    private static bool s_WarnedMissingUiAssets;
+
+    // 빌드 처리기를 거치지 않은 빌드 (예: 빌드 뒤에 심볼만 바꾼 경우)
+    private static void WarnMissingUiAssetsOnce()
+    {
+        if (s_WarnedMissingUiAssets) return;
+        s_WarnedMissingUiAssets = true;
+        Debug.LogError("[InGameConsole] Console UI assets (UXML/USS/theme) are not in this build. The console build step adds them only when " +
+                       "it sees USE_HLOG in the platform or active Build Profile defines. If USE_HLOG is passed another way " +
+                       "(e.g. BuildPlayerOptions.extraScriptingDefines), set the environment variable HB_IGC_INCLUDE=1 for the build.");
+    }
+#endif
 
     private static PanelSettings GetDefaultPanelSettings()
     {
@@ -216,21 +251,13 @@ public static partial class InGameConsole
     }
 
     /// <summary>
-    /// 테마가 비어 있으면 패키지 기본 테마(HB_DefaultRuntimeTheme.tss)를 채웁니다.
+    /// 테마가 비어 있으면 설정의 테마(비우면 패키지 기본 HB_DefaultRuntimeTheme.tss)를 채웁니다.
     /// </summary>
     internal static void EnsureThemeStyleSheet(PanelSettings panelSettings)
     {
         if (panelSettings == null || panelSettings.themeStyleSheet != null) return;
 
-        var theme = Resources.Load<ThemeStyleSheet>("HB_DefaultRuntimeTheme");
-#if UNITY_EDITOR
-        if (theme == null)
-        {
-            string[] guids = UnityEditor.AssetDatabase.FindAssets("HB_DefaultRuntimeTheme t:ThemeStyleSheet");
-            if (guids != null && guids.Length > 0)
-                theme = UnityEditor.AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(UnityEditor.AssetDatabase.GUIDToAssetPath(guids[0]));
-        }
-#endif
+        var theme = ResolveTheme(InGameConsoleSettings.Instance);
         if (theme != null)
             panelSettings.themeStyleSheet = theme;
     }
