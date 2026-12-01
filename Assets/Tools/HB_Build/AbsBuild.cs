@@ -34,8 +34,8 @@ namespace HB.CustomBuild.Editor
                 context.IsDeepProfile = false;
             }
 
-            // 빌드 산출물(BuildOutput/)과 빌드 로그 파일은 소스 변경으로 보지 않는다
-            var outputDirs = new List<string> { ResolveProjectRelativePath(BUILD_OUTPUT_DIR) };
+            // 빌드 산출물(BuildOutput/) · Unity Android 임시 폴더(.utmp/)와 빌드 로그 파일은 소스 변경으로 보지 않는다
+            var outputDirs = new List<string> { ResolveProjectRelativePath(BUILD_OUTPUT_DIR), ResolveProjectRelativePath(UNITY_ANDROID_TEMP_DIR) };
             var logFiles = GetLogFilePaths().ToList();
 
             // 산출물 이름의 소스 칸 (빌드가 파일을 바꾸기 전에 본다). 이름만 다시 계산한다 (호출부가 넣은 다른 옵션은 그대로)
@@ -99,7 +99,10 @@ namespace HB.CustomBuild.Editor
                     throw ThrowError($"Build Failed: Result={report.summary.result}, Errors={report.summary.totalErrors}");
                 }
 
-                Log($"[Pipeline] Build Succeeded! Output Size: {report.summary.totalSize / (1024d * 1024d):F1} MB");
+                long outputBytes = GetOutputSizeBytes(GetOutputSizePath(context.Target, context.PlayerOptions.locationPathName));
+                Log(outputBytes >= 0
+                    ? $"[Pipeline] Build Succeeded! Output Size: {outputBytes / (1024d * 1024d):F1} MB"
+                    : "[Pipeline] Build Succeeded! Output Size: unknown (output not found at the build path)");
 
                 // 3. 사후 빌드 스텝들 순차 실행 (IPostBuildStep)
                 BuildStepRegistry.ExecutePostBuildSteps(context);

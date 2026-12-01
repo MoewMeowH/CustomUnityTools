@@ -57,6 +57,8 @@ namespace HB.CustomBuild.Editor
         public const string USER_XCODE_SETTINGS_PATH = "Assets/Editor/HBBuild/XcodeSettings.asset";
         /// <summary> 빌드 산출물 폴더 (프로젝트 루트 기준). 출력은 항상 이 아래 &lt;Target&gt; 폴더 </summary>
         public const string BUILD_OUTPUT_DIR = "BuildOutput";
+        /// <summary> Unity 6 Android 빌드가 프로젝트 루트에 만드는 Gradle · CMake 임시 폴더. 소스 변경으로 보지 않는다 </summary>
+        public const string UNITY_ANDROID_TEMP_DIR = ".utmp";
 
         private static List<string> s_Args = new List<string>();
         private const string LOG_HEAD = "[HB_Build]";
@@ -213,6 +215,37 @@ namespace HB.CustomBuild.Editor
                 : ProjectPath;
             return Path.GetFullPath(Path.Combine(root, path));
         }
+
+        /// <summary>
+        /// 산출물 크기(바이트): 파일(apk · aab · exe)이면 그 크기, 폴더(iOS Xcode 프로젝트 등)면 안의 파일 합. 없으면 -1.
+        /// BuildReport.summary.totalSize는 산출물 파일 크기가 아니라서(Android에서 APK의 십수 배) 쓰지 않는다.
+        /// </summary>
+        public static long GetOutputSizeBytes(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return -1;
+            // 로그용 값이라 읽기 실패(권한 · 도중 삭제)로 성공한 빌드를 실패시키지 않는다
+            try
+            {
+                if (File.Exists(path)) return new FileInfo(path).Length;
+                if (!Directory.Exists(path)) return -1;
+                long sum = 0;
+                foreach (string f in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                    sum += new FileInfo(f).Length;
+                return sum;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                return -1;
+            }
+        }
+
+        /// <summary>
+        /// 크기를 잴 산출물 경로. Windows는 locationPathName이 빌드 폴더 안의 exe라 그 폴더(Data · dll 포함)를, 나머지는 그대로.
+        /// </summary>
+        public static string GetOutputSizePath(BuildTarget target, string locationPathName) =>
+            (target is BuildTarget.StandaloneWindows or BuildTarget.StandaloneWindows64) && !string.IsNullOrEmpty(locationPathName)
+                ? Path.GetDirectoryName(locationPathName)
+                : locationPathName;
 
         public static void Log(string str)
         {
