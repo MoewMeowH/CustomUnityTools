@@ -87,7 +87,7 @@ namespace HB.Perf.Editor
             PrepareDetail(snap.Meta, snap.Meta?.requestedAtMs ?? 0);
         }
 
-        /// <summary>그룹 구간의 초별 최대 프레임 (목록 표시용, 세션마다 한 번 계산).</summary>
+        /// <summary>그룹 자기 구간의 초별 최대 프레임 (목록 표시용, 세션마다 한 번 계산). report.md · HTML과 같은 <see cref="PerfSessionStats.GroupMaxWall"/>.</summary>
         private float GroupMaxWall(int index)
         {
             if (m_GroupMaxFor != m_Data)
@@ -95,7 +95,7 @@ namespace HB.Perf.Editor
                 m_GroupMaxFor = m_Data;
                 m_GroupMax = new float[m_Data.HitchGroups.Count];
                 for (int g = 0; g < m_GroupMax.Length; g++)
-                    m_GroupMax[g] = PerfSessionStats.MaxWallInRange(m_Data.Summaries, m_Data.HitchGroups[g].StartMs, m_Data.HitchGroups[g].EndMs);
+                    m_GroupMax[g] = PerfSessionStats.GroupMaxWall(m_Data, g);
             }
             return m_GroupMax[index];
         }

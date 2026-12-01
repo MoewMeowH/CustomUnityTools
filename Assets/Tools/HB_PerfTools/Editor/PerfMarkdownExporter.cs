@@ -268,7 +268,7 @@ namespace HB.Perf.Editor
 
         private static void WriteHitches(StringBuilder sb, PerfSessionData d)
         {
-            sb.AppendLine("## 주요 히치 (구간의 초별 최대 프레임이 큰 순)");
+            sb.AppendLine("## 주요 히치 (그룹 자기 구간의 초별 최대 프레임이 큰 순)");
             sb.AppendLine();
             if (d.HitchGroups.Count == 0)
             {
@@ -276,7 +276,7 @@ namespace HB.Perf.Editor
                 return;
             }
             var ranked = d.HitchGroups
-                .Select(g => new { g, max = PerfSessionStats.MaxWallInRange(d.Summaries, g.StartMs, g.EndMs) })
+                .Select((g, i) => new { g, max = PerfSessionStats.GroupMaxWall(d, i) })
                 .OrderByDescending(x => x.max).Take(TopHitches).ToList();
             var rows = new List<string[]>();
             foreach (var x in ranked)

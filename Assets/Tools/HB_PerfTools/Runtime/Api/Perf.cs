@@ -35,7 +35,10 @@ namespace HB.Perf
         [Conditional("HB_PERF")]
         public static void EndScope() => PerfBackendRegistry.Current?.EndScope();
 
-        /// <summary>메모리 인구 조사 (메인 스레드). 조사 기능은 3단계에서 들어오며, 지금은 스레드 확인만 한다.</summary>
+        /// <summary>
+        /// 메모리 인구 조사 (메인 스레드). 그 프레임에 메모리의 Unity 객체를 세어 census/&lt;seq&gt;.json으로 남긴다.
+        /// 같은 라벨끼리 비교하므로 같은 지점에서 같은 라벨로 부른다. 앞 조사를 쓰는 중이면 건너뛴다.
+        /// </summary>
         [Conditional("HB_PERF")]
         public static void Census(string label) => PerfBackendRegistry.Current?.Census(label);
 

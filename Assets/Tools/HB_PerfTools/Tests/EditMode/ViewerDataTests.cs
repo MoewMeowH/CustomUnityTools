@@ -131,6 +131,28 @@ namespace HB.Perf.Tests
         private static PerfSummaryRecord Sec(double endRaw, int n, float max, int gpuValidN = 0, bool paused = false, params PerfCount[] dropped) =>
             new PerfSummaryRecord { endRaw = endRaw, n = n, wallAvg = 10, wallMax = max, gpuAvg = 5, gpuMax = 6, gpuValidN = gpuValidN, paused = paused, dropped = dropped, resident = 100 };
 
+        private static PerfHitchGroup Group(int id, double startMs, double endMs) =>
+            new PerfHitchGroup
+            {
+                GroupId = id,
+                Chunks = { new PerfSnapshotEntry { Meta = new PerfSnapshotMetaRecord { meta = true, groupId = id, startMs = startMs, endMs = endMs } } }
+            };
+
+        [Test]
+        public void GroupMaxWall_OverlappingPreWindow_DoesNotReusePreviousGroupHitch()
+        {
+            // 1초 요약: 5초에 300ms (그룹 1의 히치), 9초에 120ms (그룹 2의 히치)
+            var data = new PerfSessionData();
+            for (int s = 1; s <= 14; s++) data.Summaries.Add(Sec(s * 1000.0, 100, s == 5 ? 300f : s == 9 ? 120f : 10f));
+            // 그룹 2의 앞 창(4.0 s~)이 그룹 1의 히치(5 s)를 담는다
+            data.HitchGroups.Add(Group(1, 0, 8000));
+            data.HitchGroups.Add(Group(2, 4000, 12000));
+
+            Assert.AreEqual(300f, PerfSessionStats.GroupMaxWall(data, 0));
+            Assert.AreEqual(120f, PerfSessionStats.GroupMaxWall(data, 1));
+            Assert.AreEqual(300f, PerfSessionStats.MaxWallInRange(data.Summaries, 4000, 12000), "창 전체 최대는 그대로");
+        }
+
         [Test]
         public void Stats_OnePercentLow_IsMeanOfSlowestSecondMaxima()
         {

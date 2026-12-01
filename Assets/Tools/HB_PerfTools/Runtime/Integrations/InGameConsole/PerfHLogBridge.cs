@@ -1,8 +1,12 @@
 using UnityEngine;
+using UnityEngine.Scripting;
 
 #if UNITY_AUTOSTATICS_CLEANUP_ANALYSIS_ENABLED || UNITY_6000_5_OR_NEWER
 using Unity.Scripting.LifecycleManagement;
 #endif
+
+// 아무 어셈블리도 이 어셈블리를 참조하지 않는다. IL2CPP 코드 스트리핑이 통째로 지우지 않게 한다
+[assembly: AlwaysLinkAssembly]
 
 namespace HB.Perf.Integration
 {

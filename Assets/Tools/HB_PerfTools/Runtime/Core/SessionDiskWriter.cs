@@ -237,6 +237,9 @@ namespace HB.Perf
                 m_Dead = true;
                 SafeWriteError(WriteKind.Header, e);
                 ReleaseAllQueued();
+                // 세션 폴더를 못 만들었으면 위 기록도 남지 않는다 — 녹화가 멈춘 것을 콘솔 · logcat에 한 번은 알린다
+                try { UnityEngine.Debug.LogWarning($"[HBPerf] Recording writer stopped ({e.GetType().Name}: {e.Message}). Session: {m_SessionDir}"); }
+                catch (Exception) { }
             }
             finally
             {
