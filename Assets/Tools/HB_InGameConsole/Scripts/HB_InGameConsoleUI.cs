@@ -162,6 +162,28 @@ public class HB_InGameConsoleUI : MonoBehaviour
     private int removedFrontRows;
     private readonly Dictionary<string, string> tagLabelCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
+    // 줄 선택: 누른 순간 손가락 밑 줄의 로그를 기억했다가, 거의 움직이지 않고 떼면 그 로그를 고른다.
+    // (ClickEvent는 누른 요소와 뗀 요소가 같아야 오는데, 로그가 계속 오면 가상화 목록이 줄 요소를 재활용해 자주 빠졌다)
+    // 누르고 있는 동안은 목록 갱신 · 자동 스크롤을 멈춰 손가락 밑 줄이 움직이지 않게 한다.
+    private bool isPressingLogList;
+    private int pressPointerId = -1;
+    private Vector2 pressPosition;
+    private HLogCore.LogEntry pressEntry;
+    private float pressStartTime;
+    private const float TapMoveTolerance = 12f;
+    // 손을 뗀 이벤트를 놓쳐도(창 밖에서 뗌 등) 목록이 영영 멈추지 않게
+    private const float MaxPressSeconds = 3f;
+    private EventCallback<PointerDownEvent> onLogListPointerDown;
+    private EventCallback<PointerMoveEvent> onConsolePointerMove;
+    private EventCallback<PointerUpEvent> onConsolePointerUp;
+    private EventCallback<PointerCancelEvent> onConsolePointerCancel;
+
+    // 검색: 입력이 멈추고 SearchDelay 뒤(또는 Enter) 거른다 — 글자마다 받은 로그 전체를 다시 거르지 않게
+    private const float SearchDelay = 0.25f;
+    private string pendingSearch;
+    private float searchApplyTime;
+    private EventCallback<KeyDownEvent> onSearchKeyDown;
+
     // 콘솔이 닫혀 있는 동안은 목록을 고치지 않고 표시만 해 두었다가 열 때 코어 기록으로 맞춘다.
     private bool hasEverOpened;
     private bool isLogsDirty;
@@ -447,6 +469,8 @@ public class HB_InGameConsoleUI : MonoBehaviour
         UpdatePerformanceMetrics();
         ApplyPanelScale();
         ApplySafeArea();
+        if (pendingSearch != null && Time.unscaledTime >= searchApplyTime) ApplyPendingSearch();
+        if (isPressingLogList && Time.unscaledTime - pressStartTime > MaxPressSeconds) EndLogListPress();
         FlushLogListChanges();
     }
 
@@ -666,7 +690,13 @@ public class HB_InGameConsoleUI : MonoBehaviour
         onFilterWarnClicked = () => SetFilter(LogFilter.Warning);
         onFilterErrorClicked = () => SetFilter(LogFilter.Error);
 
-        onClearSearchClicked = () => { if (searchField != null) searchField.value = string.Empty; };
+        onClearSearchClicked = () =>
+        {
+            if (searchField != null) searchField.value = string.Empty;
+            // 값 변경 이벤트는 이 클릭 처리 뒤에 올 수 있다 → 기다리지 않고 빈 검색어로 바로 거른다 (뒤늦은 이벤트는 같은 검색어라 무시됨)
+            pendingSearch = string.Empty;
+            ApplyPendingSearch();
+        };
         onSearchChangedCallback = OnSearchValueChanged;
 
         if (openButton != null) openButton.clicked += OpenConsole;
@@ -699,6 +729,19 @@ public class HB_InGameConsoleUI : MonoBehaviour
         if (tagFilterBtn != null) tagFilterBtn.clicked += ToggleTagPopup;
         onConsolePointerDown ??= OnConsolePointerDown;
         consoleWindow?.RegisterCallback(onConsolePointerDown, TrickleDown.TrickleDown);
+
+        onLogListPointerDown ??= OnLogListPointerDown;
+        onConsolePointerMove ??= OnConsolePointerMove;
+        onConsolePointerUp ??= OnConsolePointerUp;
+        onConsolePointerCancel ??= OnConsolePointerCancel;
+        logListView?.RegisterCallback(onLogListPointerDown, TrickleDown.TrickleDown);
+        // 뗌 · 움직임은 목록 밖으로 나가도 받도록 콘솔 창에서 본다 (스크롤이 포인터를 잡아도 조상이라 받는다)
+        consoleWindow?.RegisterCallback(onConsolePointerMove, TrickleDown.TrickleDown);
+        consoleWindow?.RegisterCallback(onConsolePointerUp, TrickleDown.TrickleDown);
+        consoleWindow?.RegisterCallback(onConsolePointerCancel, TrickleDown.TrickleDown);
+
+        onSearchKeyDown ??= OnSearchKeyDown;
+        searchField?.RegisterCallback(onSearchKeyDown, TrickleDown.TrickleDown);
 
         if (searchField != null)
         {
@@ -759,6 +802,15 @@ public class HB_InGameConsoleUI : MonoBehaviour
         }
         if (tagFilterBtn != null) tagFilterBtn.clicked -= ToggleTagPopup;
         if (consoleWindow != null && onConsolePointerDown != null) consoleWindow.UnregisterCallback(onConsolePointerDown, TrickleDown.TrickleDown);
+        if (logListView != null && onLogListPointerDown != null) logListView.UnregisterCallback(onLogListPointerDown, TrickleDown.TrickleDown);
+        if (consoleWindow != null)
+        {
+            if (onConsolePointerMove != null) consoleWindow.UnregisterCallback(onConsolePointerMove, TrickleDown.TrickleDown);
+            if (onConsolePointerUp != null) consoleWindow.UnregisterCallback(onConsolePointerUp, TrickleDown.TrickleDown);
+            if (onConsolePointerCancel != null) consoleWindow.UnregisterCallback(onConsolePointerCancel, TrickleDown.TrickleDown);
+        }
+        if (searchField != null && onSearchKeyDown != null) searchField.UnregisterCallback(onSearchKeyDown, TrickleDown.TrickleDown);
+        EndLogListPress();
         CloseTagPopup();
 
         if (searchField != null && onSearchChangedCallback != null)
@@ -1613,7 +1665,27 @@ public class HB_InGameConsoleUI : MonoBehaviour
 
     private void OnSearchValueChanged(ChangeEvent<string> evt)
     {
-        logList.SetSearch(evt.newValue);
+        pendingSearch = evt.newValue ?? string.Empty;
+        searchApplyTime = Time.unscaledTime + SearchDelay;
+    }
+
+    private void OnSearchKeyDown(KeyDownEvent evt)
+    {
+        if (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter)
+        {
+            if (pendingSearch == null && searchField != null) pendingSearch = searchField.value ?? string.Empty;
+            ApplyPendingSearch();
+        }
+    }
+
+    /// <summary>입력이 멈춘 뒤 · Enter · 지우기 버튼: 쌓인 검색어로 거른다 (같은 검색어면 아무것도 안 함)</summary>
+    private void ApplyPendingSearch()
+    {
+        if (pendingSearch == null) return;
+        string query = pendingSearch;
+        pendingSearch = null;
+        if (logList.IsSameSearch(query)) return;
+        logList.SetSearch(query);
         OnLogFilterChanged();
     }
 
@@ -1659,6 +1731,8 @@ public class HB_InGameConsoleUI : MonoBehaviour
     public void CloseConsole()
     {
         CloseTagPopup();
+        // 숨은 창은 뗌 이벤트를 못 받는다
+        EndLogListPress();
         if (consoleWindow != null)
         {
             consoleWindow.AddToClassList("hb-hidden");
@@ -1717,8 +1791,8 @@ public class HB_InGameConsoleUI : MonoBehaviour
     {
         if (logListScroll == null || logListScroll.verticalScroller == null) return;
 
-        // 예약된 뒤 실행되기 전에 사용자가 위로 스크롤했으면 끌어내리지 않는다
-        if (!isStickToBottom) return;
+        // 예약된 뒤 실행되기 전에 사용자가 위로 스크롤했으면 끌어내리지 않는다. 줄을 누르고 있는 동안도 움직이지 않는다
+        if (!isStickToBottom || isPressingLogList) return;
 
         isProgrammaticScroll = true;
         logListScroll.verticalScroller.value = logListScroll.verticalScroller.highValue;
@@ -1796,7 +1870,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
         public readonly Label Message = new Label();
         public HLogCore.LogEntry Entry;
 
-        public LogRowView(HB_InGameConsoleUI owner)
+        public LogRowView()
         {
             AddToClassList("hb-log-row");
             Time.AddToClassList("hb-log-time");
@@ -1807,7 +1881,6 @@ public class HB_InGameConsoleUI : MonoBehaviour
             Add(Type);
             Add(Tag);
             Add(Message);
-            RegisterCallback<ClickEvent>(_ => owner.SelectLogEntry(Entry));
         }
     }
 
@@ -1829,7 +1902,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
         logListScroll = logListView.Q<ScrollView>();
     }
 
-    private VisualElement MakeLogRow() => new LogRowView(this);
+    private VisualElement MakeLogRow() => new LogRowView();
 
     private void BindLogRow(VisualElement element, int index)
     {
@@ -1880,6 +1953,60 @@ public class HB_InGameConsoleUI : MonoBehaviour
         row.Message.EnableInClassList("hb-text-info", !warn && entry.LogType != LogType.Error && entry.LogType != LogType.Exception);
 
         row.EnableInClassList("hb-log-row-selected", ReferenceEquals(entry, selectedEntry));
+    }
+
+    private void OnLogListPointerDown(PointerDownEvent evt)
+    {
+        if (!evt.isPrimary) return;
+        // 줄 위가 아니면(스크롤바 · 빈 곳) 고를 것이 없으니 멈추지 않는다
+        var row = FindLogRow(evt.target as VisualElement);
+        if (row == null || row.Entry == null) return;
+        isPressingLogList = true;
+        pressPointerId = evt.pointerId;
+        pressPosition = evt.position;
+        pressStartTime = Time.unscaledTime;
+        pressEntry = row.Entry;
+    }
+
+    private void OnConsolePointerMove(PointerMoveEvent evt)
+    {
+        if (!isPressingLogList || evt.pointerId != pressPointerId) return;
+        // 끌어서 스크롤하기 시작하면 탭이 아니다 → 고르지 않고, 멈춰 둔 목록 갱신도 바로 풀어 스크롤과 내용이 어긋나지 않게
+        if (((Vector2)evt.position - pressPosition).sqrMagnitude > TapMoveTolerance * TapMoveTolerance) EndLogListPress();
+    }
+
+    private void OnConsolePointerUp(PointerUpEvent evt)
+    {
+        if (!isPressingLogList || evt.pointerId != pressPointerId) return;
+        var entry = pressEntry;
+        bool isTap = entry != null && ((Vector2)evt.position - pressPosition).sqrMagnitude <= TapMoveTolerance * TapMoveTolerance;
+        EndLogListPress();
+        if (isTap) SelectLogEntry(entry);
+    }
+
+    private void OnConsolePointerCancel(PointerCancelEvent evt)
+    {
+        if (isPressingLogList && evt.pointerId == pressPointerId) EndLogListPress();
+    }
+
+    /// <summary>누름이 끝남: 멈춰 둔 목록 갱신 · 자동 스크롤을 다음 Update에서 이어 간다</summary>
+    private void EndLogListPress()
+    {
+        if (!isPressingLogList) return;
+        isPressingLogList = false;
+        pressPointerId = -1;
+        pressEntry = null;
+        if (autoScroll && isStickToBottom && logListView != null) logListView.schedule.Execute(SetLogScrollToBottom);
+    }
+
+    private static LogRowView FindLogRow(VisualElement element)
+    {
+        for (var e = element; e != null; e = e.parent)
+        {
+            if (e is LogRowView row) return row;
+            if (e is ListView) break;
+        }
+        return null;
     }
 
     private void SelectLogEntry(HLogCore.LogEntry entry)
@@ -1972,7 +2099,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
     /// <summary>쌓인 변경을 프레임당 한 번 ListView에 반영 (Update)</summary>
     private void FlushLogListChanges()
     {
-        if (!isLogListDirty || logListView == null) return;
+        if (!isLogListDirty || logListView == null || isPressingLogList) return;
         isLogListDirty = false;
 
         RefreshLogListView();
@@ -2012,6 +2139,11 @@ public class HB_InGameConsoleUI : MonoBehaviour
         {
             selectedEntry = null;
         }
+        // 누르는 중인 줄이 밀려났으면 떼도 고르지 않는다
+        if (result.Evicted != null && ReferenceEquals(result.Evicted, pressEntry))
+        {
+            pressEntry = null;
+        }
         removedFrontRows += result.RemovedFromVisibleFront;
         if (result.AddedToVisible || result.RemovedFromVisibleFront > 0)
         {
@@ -2023,6 +2155,7 @@ public class HB_InGameConsoleUI : MonoBehaviour
     {
         logList.Clear();
         selectedEntry = null;
+        pressEntry = null;
         removedFrontRows = 0;
         isStickToBottom = true;
         isLogsDirty = false;
