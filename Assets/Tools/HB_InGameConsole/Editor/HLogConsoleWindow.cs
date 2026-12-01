@@ -101,8 +101,20 @@ namespace InGameConsoleSystem.Editor
         // UpdateFilteredLogs의 선택 정리용 (재사용)
         private readonly List<HLogCore.LogEntry> visibleSelectedBuffer = new List<HLogCore.LogEntry>();
         private HLogCore.LogEntry selectionAnchor;
-        private readonly List<HLogCore.LogEntry> filteredLogs = new List<HLogCore.LogEntry>();
+        // 받은 로그 · 필터 · 보이는 목록 (인게임 콘솔과 같은 모델). 로그가 오면 Add만 하고, 기록 전체로 다시 채우는 것은 isDirty일 때만
+        private readonly ConsoleLogList logList = new ConsoleLogList(HLogCore.DefaultMaxLogCount);
+        private IReadOnlyList<HLogCore.LogEntry> filteredLogs => logList.Visible;
+        // 코어 기록 전체로 다시 채움 (창을 켤 때 · Clear · 플레이 모드 전환)
         private bool isDirty = true;
+        // 필터(레벨 · 채널 · 검색)만 바뀜 → 받은 로그 안에서 다시 거름
+        private bool isFilterDirty;
+        // 검색은 입력이 멈추고 SearchDelay 뒤(또는 Enter)에 거른다 — 글자마다 전체를 다시 거르지 않게
+        private const double SearchDelay = 0.25;
+        private double searchApplyTime = -1;
+        private const string SearchControlName = "HLogSearch";
+        // 그리는 중(OnGUI)에 동기로 찍힌 로그(예: 더블클릭으로 파일을 못 열어 경고)는 목록을 바로 바꾸지 않고 다음 OnGUI 시작에서 붙인다
+        private bool isInOnGUI;
+        private readonly List<HLogCore.LogEntry> pendingAdds = new List<HLogCore.LogEntry>();
 
         // Watch 탭은 리페인트마다 그리므로, 값이 바뀌었을 때만 코어 스냅샷(복사)을 다시 가져온다
         private IReadOnlyDictionary<string, HLogCore.WatchEntry> cachedWatches;
@@ -299,10 +311,38 @@ namespace InGameConsoleSystem.Editor
                 Debug.Break();
             }
 
-            isDirty = true;
+            AddLogIncremental(entry);
             if (autoScroll && isStickToBottom)
                 isScrollToBottomPending = true;
             Repaint();
+        }
+
+        /// <summary>새 로그 하나만 목록에 붙인다. 밀려난 로그는 선택에서 빼고, 위를 보고 있으면 앞에서 빠진 줄만큼 스크롤을 올린다</summary>
+        private void AddLogIncremental(HLogCore.LogEntry entry)
+        {
+            // 다시 채울 예정이면 그때 한 번에 (상한이 바뀌었으면 기록 전체로)
+            if (isDirty) return;
+            if (isInOnGUI)
+            {
+                pendingAdds.Add(entry);
+                return;
+            }
+            if (logList.Capacity != HLogCore.MaxLogCount)
+            {
+                isDirty = true;
+                return;
+            }
+
+            var result = logList.Add(entry);
+            if (result.Evicted != null)
+            {
+                selectedEntries.Remove(result.Evicted);
+                if (ReferenceEquals(selectionAnchor, result.Evicted)) selectionAnchor = null;
+            }
+            if (result.RemovedFromVisibleFront > 0 && !isStickToBottom)
+            {
+                logScroll.y = Mathf.Max(0f, logScroll.y - result.RemovedFromVisibleFront * LogRowHeight);
+            }
         }
 
         private void OnLogsCleared()
@@ -314,6 +354,7 @@ namespace InGameConsoleSystem.Editor
             selectedEntry = null;
             selectedEntries.Clear();
             selectionAnchor = null;
+            pendingAdds.Clear();
             isDirty = true;
             Repaint();
         }
@@ -343,12 +384,52 @@ namespace InGameConsoleSystem.Editor
             Repaint();
         }
 
+        private void Update()
+        {
+            // 검색 입력이 멈춘 뒤 거른다
+            if (searchApplyTime >= 0 && EditorApplication.timeSinceStartup >= searchApplyTime)
+            {
+                searchApplyTime = -1;
+                isFilterDirty = true;
+                Repaint();
+            }
+        }
+
         private void OnGUI()
+        {
+            if (pendingAdds.Count > 0)
+            {
+                // 목록 순서 = 도착 순서. 다시 채울 예정이면 기록에 이미 있으므로 버린다
+                if (!isDirty)
+                {
+                    for (int i = 0; i < pendingAdds.Count; i++) AddLogIncremental(pendingAdds[i]);
+                }
+                pendingAdds.Clear();
+            }
+
+            isInOnGUI = true;
+            try
+            {
+                DrawWindow();
+            }
+            finally
+            {
+                isInOnGUI = false;
+            }
+        }
+
+        private void DrawWindow()
         {
             if (isDirty)
             {
-                UpdateFilteredLogs();
+                UpdateFilteredLogs(fromHistory: true);
                 isDirty = false;
+                isFilterDirty = false;
+            }
+            else if (isFilterDirty)
+            {
+                UpdateFilteredLogs(fromHistory: false);
+                isFilterDirty = false;
             }
 
             if (currentTab == ConsoleTab.Logs) HandleSelectionCommands();
@@ -373,10 +454,12 @@ namespace InGameConsoleSystem.Editor
             }
         }
 
-        private void UpdateFilteredLogs()
+        /// <summary>
+        /// 목록을 다시 만든다. fromHistory면 코어 기록 전체로 다시 채우고, 아니면 받은 로그 안에서 필터만 다시 건다.
+        /// </summary>
+        private void UpdateFilteredLogs(bool fromHistory)
         {
-            // 따라가기를 멈춘 채 보고 있으면, 기록이 상한(Max Log Count)을 넘어 위쪽 줄이 지워질 때 보던 줄이 위로 밀린다
-            // → 보던 맨 위 줄을 기준으로 잡아 두었다가 목록을 다시 만든 뒤 스크롤을 그만큼 보정한다
+            // 따라가기를 멈춘 채 보고 있으면, 다시 만든 뒤 보던 맨 위 줄이 같은 자리에 오도록 스크롤을 보정한다
             HLogCore.LogEntry scrollAnchor = null;
             int scrollAnchorIndex = -1;
             if (!isStickToBottom && filteredLogs.Count > 0)
@@ -385,40 +468,22 @@ namespace InGameConsoleSystem.Editor
                 scrollAnchor = filteredLogs[scrollAnchorIndex];
             }
 
-            filteredLogs.Clear();
-            var history = HLogCore.History;
-
-            // 검색어는 한 번만 해석한다 ("!단어"는 제외 검색)
-            bool isExclude = searchQuery.Length > 1 && searchQuery[0] == '!';
-            string term = isExclude ? searchQuery.Substring(1) : searchQuery;
-
-            for (int i = 0; i < history.Count; i++)
+            if (fromHistory)
             {
-                var entry = history[i];
-
-                // 1. Level Filter
-                if (entry.LogType == LogType.Log && !showInfo) continue;
-                if (entry.LogType == LogType.Warning && !showWarning) continue;
-                if ((entry.LogType == LogType.Error || entry.LogType == LogType.Exception || entry.LogType == LogType.Assert) && !showError) continue;
-
-                // 2. Channel Filter (숨긴 채널 제외)
-                if (hiddenTags.Count > 0 && hiddenTags.Contains(string.IsNullOrEmpty(entry.Tag) ? UntaggedTag : entry.Tag)) continue;
-
-                // 3. Search Query Filter
-                if (!string.IsNullOrEmpty(term))
-                {
-                    bool contains = entry.RawMessage.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0;
-                    if (isExclude ? contains : !contains)
-                        continue;
-                }
-
-                filteredLogs.Add(entry);
+                logList.Configure(showInfo, showWarning, showError, hiddenTags, searchQuery);
+                logList.ResetFrom(HLogCore.History, HLogCore.MaxLogCount);
+            }
+            else
+            {
+                logList.SetLevelMask(showInfo, showWarning, showError);
+                logList.SetHiddenTags(hiddenTags);
+                logList.SetSearch(searchQuery);
             }
 
             if (scrollAnchor != null)
             {
                 // 기준 줄이 지워졌거나 필터로 가려졌으면 보정하지 않는다 (그 줄은 실제로 목록에서 빠짐)
-                int newIndex = filteredLogs.IndexOf(scrollAnchor);
+                int newIndex = logList.Visible.IndexOf(scrollAnchor);
                 if (newIndex >= 0 && newIndex != scrollAnchorIndex)
                 {
                     logScroll.y = Mathf.Max(0f, logScroll.y + (newIndex - scrollAnchorIndex) * LogRowHeight);
@@ -630,7 +695,7 @@ namespace InGameConsoleSystem.Editor
             showError = GUILayout.Toggle(showError, $"Error: {errCount}", EditorStyles.toolbarButton, GUILayout.Width(75));
             if (EditorGUI.EndChangeCheck())
             {
-                isDirty = true;
+                isFilterDirty = true;
             }
 
             EditorGUILayout.EndHorizontal();
@@ -640,12 +705,22 @@ namespace InGameConsoleSystem.Editor
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
 
-            // Search Field
+            // Search Field: 입력이 멈추고 SearchDelay 뒤 거르고, Enter면 바로
+            var evt = Event.current;
+            if (evt.type == EventType.KeyDown && (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter)
+                && GUI.GetNameOfFocusedControl() == SearchControlName)
+            {
+                searchApplyTime = -1;
+                isFilterDirty = true;
+                evt.Use();
+                Repaint();
+            }
             EditorGUI.BeginChangeCheck();
+            GUI.SetNextControlName(SearchControlName);
             searchQuery = EditorGUILayout.TextField(searchQuery, EditorStyles.toolbarSearchField, GUILayout.Width(220));
             if (EditorGUI.EndChangeCheck())
             {
-                isDirty = true;
+                searchApplyTime = EditorApplication.timeSinceStartup + SearchDelay;
             }
 
             if (!string.IsNullOrEmpty(searchQuery))
@@ -654,7 +729,8 @@ namespace InGameConsoleSystem.Editor
                 {
                     searchQuery = string.Empty;
                     GUIUtility.keyboardControl = 0;
-                    isDirty = true;
+                    searchApplyTime = -1;
+                    isFilterDirty = true;
                 }
             }
 
@@ -685,7 +761,7 @@ namespace InGameConsoleSystem.Editor
             GUI.color = isChannelFiltered ? new Color(0.35f, 0.95f, 0.6f) : Color.white;
             if (EditorGUILayout.DropdownButton(new GUIContent(channelLabel), FocusType.Passive, EditorStyles.toolbarDropDown, GUILayout.Width(130)))
             {
-                PopupWindow.Show(GUILayoutUtility.GetLastRect(), new HLogChannelFilterPopup(tagBarTags, hiddenTags, CountLogsByChannel(), OnChannelFilterChanged));
+                PopupWindow.Show(GUILayoutUtility.GetLastRect(), new HLogChannelFilterPopup(tagBarTags, hiddenTags, logList.CountByTag(), OnChannelFilterChanged));
             }
             GUI.color = Color.white;
 
@@ -698,24 +774,10 @@ namespace InGameConsoleSystem.Editor
             EditorGUILayout.EndHorizontal();
         }
 
-        /// <summary> 드롭다운에 보일 채널별 로그 수 (열 때 한 번만 센다) </summary>
-        private static Dictionary<string, int> CountLogsByChannel()
-        {
-            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            var history = HLogCore.History;
-            for (int i = 0; i < history.Count; i++)
-            {
-                string key = string.IsNullOrEmpty(history[i].Tag) ? UntaggedTag : history[i].Tag;
-                counts.TryGetValue(key, out int count);
-                counts[key] = count + 1;
-            }
-            return counts;
-        }
-
         private void OnChannelFilterChanged()
         {
             SaveHiddenTags();
-            isDirty = true;
+            isFilterDirty = true;
             Repaint();
         }
 
@@ -776,6 +838,8 @@ namespace InGameConsoleSystem.Editor
             var rowStyle = LogRowStyle;
             for (int i = firstVisible; i <= lastVisible; i++)
             {
+                // 그리는 중에 목록이 줄어도(위 대기 처리를 거치지 않은 경로) 넘어가지 않게
+                if (i >= filteredLogs.Count) break;
                 var entry = filteredLogs[i];
                 bool isSelected = selectedEntries.Contains(entry);
 

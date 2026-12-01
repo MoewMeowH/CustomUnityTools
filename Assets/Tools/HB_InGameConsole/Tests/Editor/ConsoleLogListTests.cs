@@ -120,6 +120,75 @@ namespace InGameConsoleSystem.Tests
         }
 
         [Test]
+        public void LevelMask_EditorToggles()
+        {
+            var list = new ConsoleLogList(10);
+            list.Add(Entry("i"));
+            list.Add(Entry("w", LogType.Warning));
+            list.Add(Entry("e", LogType.Exception));
+            list.SetLevelMask(true, false, true);
+            Assert.AreEqual(2, list.Visible.Count);
+            list.SetLevelMask(false, false, false);
+            Assert.AreEqual(0, list.Visible.Count);
+            list.SetLevel(ConsoleLevelFilter.All);
+            Assert.AreEqual(3, list.Visible.Count, "인게임 한 개 고르기가 토글 셋을 덮음");
+            list.SetLevel((ConsoleLevelFilter)99);
+            Assert.AreEqual(3, list.Visible.Count, "범위 밖 값은 거르지 않음 (공개 SetFilter(int))");
+        }
+
+        [Test]
+        public void SearchNarrowing_SameResultAsFullFilter()
+        {
+            var a = new ConsoleLogList(50);
+            var b = new ConsoleLogList(50);
+            string[] words = { "alpha", "alphabet", "beta", "ALPHA beta", "gamma alp" };
+            for (int i = 0; i < 40; i++)
+            {
+                var e = Entry(words[i % words.Length] + " " + i);
+                a.Add(e);
+                b.Add(e);
+            }
+            a.SetSearch("al");
+            var before = a.Visible;
+            a.SetSearch("alph");
+            Assert.AreSame(before, a.Visible, "좁히기는 보이는 목록 안에서 당겨 채움 (새 배열 없음)");
+            b.SetSearch("alph");
+            CollectionAssert.AreEqual(b.Visible, a.Visible, "보이는 목록만 거른 결과 = 전체를 거른 결과");
+
+            a.SetSearch("!alph");
+            b.SetSearch("!alph");
+            CollectionAssert.AreEqual(b.Visible, a.Visible);
+            Assert.IsTrue(a.IsSameSearch(" !alph "));
+            Assert.IsFalse(a.IsSameSearch("alph"));
+        }
+
+        [Test]
+        public void Ring_IsReadOnlyList_ForEditorSelection()
+        {
+            var ring = new LogRing(3);
+            ring.Push(Entry("a"));
+            ring.Push(Entry("b"));
+            IReadOnlyList<HLogCore.LogEntry> list = ring;
+            Assert.AreEqual(2, list.Count);
+            var set = new HashSet<HLogCore.LogEntry>(list);
+            Assert.AreEqual(2, set.Count);
+        }
+
+        [Test]
+        public void ConfigureThenReset_AppliesAllFilters()
+        {
+            var history = new List<HLogCore.LogEntry> { Entry("#Net# a"), Entry("#Ui# b", LogType.Warning), Entry("plain c") };
+            var list = new ConsoleLogList(10);
+            list.Configure(true, false, true, new[] { "Net" }, "  c ");
+            list.ResetFrom(history, 10);
+            Assert.AreEqual(1, list.Visible.Count);
+            Assert.AreEqual("plain c", list.Visible[0].Message);
+            list.SetHiddenTags(new List<string>());
+            list.SetSearch(string.Empty);
+            Assert.AreEqual(2, list.Visible.Count, "Warning은 꺼 둔 채");
+        }
+
+        [Test]
         public void ShowOnly_HidesOthers()
         {
             var list = new ConsoleLogList(10);

@@ -9,7 +9,7 @@ namespace InGameConsoleSystem
     /// 고정 크기 링 목록 (오래된 것부터 버림). ListView.itemsSource로 쓰므로 비제네릭 IList를 읽기 전용으로 구현한다
     /// (ListView는 Count · 인덱서만 쓴다). 앞에서 빼기 · 뒤에 넣기가 O(1) — List.RemoveAt(0)의 배열 이동이 없다.
     /// </summary>
-    internal sealed class LogRing : IList
+    internal sealed class LogRing : IList, IReadOnlyList<HLogCore.LogEntry>
     {
         private HLogCore.LogEntry[] m_Items;
         private int m_Head;
@@ -84,6 +84,21 @@ namespace InGameConsoleSystem
             m_Count = keep;
         }
 
+        /// <summary>조건에 맞는 것만 순서대로 남긴다 (같은 배열 안에서 앞으로 당김 — 새 배열 없음)</summary>
+        public void RemoveWhereNot(Func<HLogCore.LogEntry, bool> keep)
+        {
+            int write = 0;
+            for (int read = 0; read < m_Count; read++)
+            {
+                var entry = m_Items[(m_Head + read) % m_Items.Length];
+                if (!keep(entry)) continue;
+                m_Items[(m_Head + write) % m_Items.Length] = entry;
+                write++;
+            }
+            for (int i = write; i < m_Count; i++) m_Items[(m_Head + i) % m_Items.Length] = null;
+            m_Count = write;
+        }
+
         public int IndexOf(HLogCore.LogEntry entry)
         {
             if (entry == null) return -1;
@@ -119,7 +134,9 @@ namespace InGameConsoleSystem
             for (int i = 0; i < m_Count; i++) array.SetValue(this[i], index + i);
         }
 
-        IEnumerator IEnumerable.GetEnumerator()
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public IEnumerator<HLogCore.LogEntry> GetEnumerator()
         {
             for (int i = 0; i < m_Count; i++) yield return this[i];
         }
@@ -146,6 +163,10 @@ namespace InGameConsoleSystem
         private LogRing m_Visible;
 
         private ConsoleLevelFilter m_Level = ConsoleLevelFilter.All;
+        // 실제 거르는 기준: 켠 레벨 집합 (인게임은 SetLevel로 하나만, 에디터 창은 SetLevelMask로 토글 셋)
+        private bool m_ShowInfo = true;
+        private bool m_ShowWarning = true;
+        private bool m_ShowError = true;
         private readonly HashSet<string> m_HiddenTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private string m_SearchTerm = string.Empty;
         private bool m_ExcludeSearch;
@@ -160,7 +181,11 @@ namespace InGameConsoleSystem
         public int TotalCount => m_All.Count;
         public int Capacity => m_All.Capacity;
         public HLogCore.LogEntry LastReceived => m_All.Last;
+        /// <summary>인게임 레벨 버튼용: <see cref="SetLevel"/>로 고른 값. 토글로 둘만 켠 경우(에디터 창)는 All로 보인다</summary>
         public ConsoleLevelFilter Level => m_Level;
+        /// <summary>해석한 검색어 (제외 검색이면 "!" 뺀 것)</summary>
+        public string SearchTerm => m_SearchTerm;
+        public bool IsExcludeSearch => m_ExcludeSearch;
         public IReadOnlyCollection<string> HiddenTags => m_HiddenTags;
 
         public struct AddResult
@@ -235,6 +260,30 @@ namespace InGameConsoleSystem
         public void SetLevel(ConsoleLevelFilter level)
         {
             m_Level = level;
+            m_ShowInfo = level == ConsoleLevelFilter.All || level == ConsoleLevelFilter.Info;
+            m_ShowWarning = level == ConsoleLevelFilter.All || level == ConsoleLevelFilter.Warning;
+            m_ShowError = level == ConsoleLevelFilter.All || level == ConsoleLevelFilter.Error;
+            // 범위 밖 값(공개 SetFilter(int))은 예전처럼 거르지 않는다
+            if (level < ConsoleLevelFilter.All || level > ConsoleLevelFilter.Error) m_ShowInfo = m_ShowWarning = m_ShowError = true;
+            RebuildVisible();
+        }
+
+        private static ConsoleLevelFilter LevelOf(bool info, bool warning, bool error)
+        {
+            if (info && !warning && !error) return ConsoleLevelFilter.Info;
+            if (!info && warning && !error) return ConsoleLevelFilter.Warning;
+            if (!info && !warning && error) return ConsoleLevelFilter.Error;
+            return ConsoleLevelFilter.All;
+        }
+
+        /// <summary>레벨마다 켜고 끈다 (에디터 창의 Info · Warn · Error 토글). Error에는 Exception · Assert 포함</summary>
+        public void SetLevelMask(bool info, bool warning, bool error)
+        {
+            if (info == m_ShowInfo && warning == m_ShowWarning && error == m_ShowError) return;
+            m_ShowInfo = info;
+            m_ShowWarning = warning;
+            m_ShowError = error;
+            m_Level = LevelOf(info, warning, error);
             RebuildVisible();
         }
 
@@ -242,12 +291,54 @@ namespace InGameConsoleSystem
         public void SetSearch(string query)
         {
             query = query != null ? query.Trim() : string.Empty;
-            m_ExcludeSearch = query.Length > 1 && query[0] == '!';
-            m_SearchTerm = m_ExcludeSearch ? query.Substring(1) : query;
-            RebuildVisible();
+            bool exclude = query.Length > 1 && query[0] == '!';
+            string term = exclude ? query.Substring(1) : query;
+            if (exclude == m_ExcludeSearch && string.Equals(term, m_SearchTerm, StringComparison.Ordinal)) return;
+
+            // 포함 검색어에 글자를 더 친 경우(앞 검색어를 포함)는 결과가 지금 보이는 목록의 부분집합이다 → 보이는 것만 다시 거른다
+            bool narrowing = !exclude && !m_ExcludeSearch && m_SearchTerm.Length > 0
+                             && term.IndexOf(m_SearchTerm, StringComparison.OrdinalIgnoreCase) >= 0;
+            m_ExcludeSearch = exclude;
+            m_SearchTerm = term;
+            if (narrowing) RefilterVisible();
+            else RebuildVisible();
+        }
+
+        /// <summary>검색 입력 중인 글을 지금 거르는 기준과 같은지 (같으면 다시 거를 필요 없음)</summary>
+        public bool IsSameSearch(string query)
+        {
+            query = query != null ? query.Trim() : string.Empty;
+            bool exclude = query.Length > 1 && query[0] == '!';
+            string term = exclude ? query.Substring(1) : query;
+            return exclude == m_ExcludeSearch && string.Equals(term, m_SearchTerm, StringComparison.Ordinal);
         }
 
         public bool IsTagHidden(string tagKey) => m_HiddenTags.Contains(tagKey);
+
+        /// <summary>숨긴 태그를 통째로 바꾼다 (에디터 창: 드롭다운이 고친 집합을 넘긴다). 달라졌을 때만 다시 거른다</summary>
+        public void SetHiddenTags(ICollection<string> tagKeys)
+        {
+            if (m_HiddenTags.SetEquals(tagKeys)) return;
+            m_HiddenTags.Clear();
+            m_HiddenTags.UnionWith(tagKeys);
+            RebuildVisible();
+        }
+
+        /// <summary>
+        /// 필터를 한 번에 정한다 (다시 거르지 않음 — 바로 뒤에 <see cref="ResetFrom"/>로 채울 때). 레벨은 토글 셋.
+        /// </summary>
+        public void Configure(bool info, bool warning, bool error, ICollection<string> hiddenTags, string query)
+        {
+            m_ShowInfo = info;
+            m_ShowWarning = warning;
+            m_ShowError = error;
+            m_Level = LevelOf(info, warning, error);
+            m_HiddenTags.Clear();
+            if (hiddenTags != null) m_HiddenTags.UnionWith(hiddenTags);
+            query = query != null ? query.Trim() : string.Empty;
+            m_ExcludeSearch = query.Length > 1 && query[0] == '!';
+            m_SearchTerm = m_ExcludeSearch ? query.Substring(1) : query;
+        }
 
         public void SetTagHidden(string tagKey, bool hidden)
         {
@@ -303,7 +394,12 @@ namespace InGameConsoleSystem
 
         public bool Matches(HLogCore.LogEntry entry)
         {
-            if (!IsLevelVisible(entry.LogType, m_Level)) return false;
+            switch (entry.LogType)
+            {
+                case LogType.Log: if (!m_ShowInfo) return false; break;
+                case LogType.Warning: if (!m_ShowWarning) return false; break;
+                default: if (!m_ShowError) return false; break;
+            }
 
             if (m_HiddenTags.Count > 0 && m_HiddenTags.Contains(TagKeyOf(entry))) return false;
 
@@ -325,6 +421,12 @@ namespace InGameConsoleSystem
                 case ConsoleLevelFilter.Error: return type == LogType.Error || type == LogType.Exception || type == LogType.Assert;
                 default: return true;
             }
+        }
+
+        /// <summary>보이는 목록 안에서만 다시 거른다 (조건이 좁아지기만 한 경우)</summary>
+        private void RefilterVisible()
+        {
+            m_Visible.RemoveWhereNot(Matches);
         }
 
         private void RebuildVisible()
