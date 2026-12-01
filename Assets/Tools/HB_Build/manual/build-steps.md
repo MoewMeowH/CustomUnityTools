@@ -27,7 +27,7 @@ ID는 모두 `HB.CustomBuild.Editor.` 뒤에 아래 이름이 붙습니다.
 | `PostBuildStep_ZipArchive` | 100 | Windows + `ZipPackage` | 빌드 폴더를 `<출력경로>/<이름>.zip`으로 압축합니다 (아래 설명) |
 
 - `PreBuildStep_PlayerSettings`
-  - Player Log는 Development Build 여부를 따릅니다.
+  - Player Log는 Development Build 여부를 따릅니다. Android에서 Development Build를 끄면(보통 LIVE) logcat에 스크립트 로그가 Error · Exception까지 나오지 않습니다 (엔진 시작 정보만).
   - 스택트레이스: Error · Exception은 ScriptOnly입니다. Log · Warning · Assert는 Development 또는 DEV면 ScriptOnly, 아니면 None입니다.
 - `PreBuildStep_AndroidSettings`: 버전 · versionCode, Development · Deep Profiling · Autoconnect Profiler, AAB 여부, Android Build Type(Development면 Debug, 아니면 Release), IL2CPP, ARM64
 - `BuildStep_XcodeSettings` ([iOS Xcode 설정](ios.md#ios-xcode-설정))
