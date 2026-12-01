@@ -49,9 +49,11 @@ namespace HB.Perf.Editor
 
         public void OnPreprocessBuild(BuildReport report)
         {
-            // Dedicated Server는 이번 빌드의 서브타깃으로 판정한다 (에디터의 현재 설정이 아니라)
-            var target = PerfDefines.TargetFor(report.summary.platformGroup,
-                report.summary.GetSubtarget<StandaloneBuildSubtarget>() == StandaloneBuildSubtarget.Server);
+            // Dedicated Server는 이번 빌드의 서브타깃으로 판정한다 (에디터의 현재 설정이 아니라).
+            // GetSubtarget은 Standalone이 아닌 플랫폼(Android 등)에서 ArgumentException을 던지므로 Standalone일 때만 묻는다
+            bool server = report.summary.platformGroup == BuildTargetGroup.Standalone
+                          && report.summary.GetSubtarget<StandaloneBuildSubtarget>() == StandaloneBuildSubtarget.Server;
+            var target = PerfDefines.TargetFor(report.summary.platformGroup, server);
             var decision = Decide(PerfDefines.GetEffectiveDefines(target));
 
             if (decision.WarnLive)

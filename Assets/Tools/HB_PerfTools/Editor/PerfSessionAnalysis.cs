@@ -134,6 +134,20 @@ namespace HB.Perf.Editor
             return max;
         }
 
+        /// <summary>
+        /// 히치 그룹의 자기 최대 프레임 (목록 순위 · 표시용). 앞 그룹이 끝난 뒤부터만 본다 —
+        /// 히치가 잦으면 앞 창(HitchPreSeconds)이 앞 그룹의 히치까지 담아 같은 히치가 두 그룹에 겹쳐 보이기 때문.
+        /// 한계: 1초 요약 단위라 앞 그룹 끝이 걸친 초는 포함한다 — HitchPostSeconds가 1초보다 짧거나,
+        /// 앞 그룹의 청크가 슬롯 부족으로 파일에 남지 않았으면 앞 그룹 히치가 섞일 수 있다.
+        /// </summary>
+        public static float GroupMaxWall(PerfSessionData d, int index)
+        {
+            var g = d.HitchGroups[index];
+            double start = g.StartMs;
+            if (index > 0) start = Math.Max(start, d.HitchGroups[index - 1].EndMs);
+            return MaxWallInRange(d.Summaries, start, g.EndMs);
+        }
+
         private static void Track(long v, ref long firstV, ref long lastV, ref long maxV)
         {
             if (v <= 0) return; // 카운터가 없으면 0

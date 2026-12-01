@@ -85,7 +85,11 @@ namespace HB.Perf.Editor
             string summaryJson = SummaryJson(d.Summaries);
             string eventsJson = EventsJson(events);
             long used = Bytes(summaryJson) + Bytes(eventsJson) + Bytes(Template) + Bytes(Script) + 64 * 1024; // 개요 · 배너 몫
-            foreach (var g in d.HitchGroups) used += MetaBytes(mj => WriteHitchMeta(mj, d, g));
+            for (int i = 0; i < d.HitchGroups.Count; i++)
+            {
+                int index = i;
+                used += MetaBytes(mj => WriteHitchMeta(mj, d, index));
+            }
             foreach (var m in d.ManualSaves) used += MetaBytes(mj => WriteManualMeta(mj, d, m));
             used += MetaBytes(mj => WriteCensus(mj, d));
             if (used > BudgetBytes) r.BaseBytes = used;
@@ -180,7 +184,7 @@ namespace HB.Perf.Editor
             {
                 var g = d.HitchGroups[i];
                 j.BeginObject();
-                WriteHitchMeta(j, d, g);
+                WriteHitchMeta(j, d, i);
                 j.Key("frames").RawJson(hitchFrames[i] ?? "null");
                 j.Key("shot").Value(shots[i]);
                 j.Field("shotNote", shotNotes[i] ?? "");
@@ -257,11 +261,12 @@ namespace HB.Perf.Editor
             j.EndArray();
         }
 
-        private static void WriteHitchMeta(PerfJsonBuilder j, PerfSessionData d, PerfHitchGroup g)
+        private static void WriteHitchMeta(PerfJsonBuilder j, PerfSessionData d, int index)
         {
+            var g = d.HitchGroups[index];
             j.Field("id", g.GroupId.ToString("D4", Inv));
             j.Field("startMs", g.StartMs).Field("endMs", g.EndMs);
-            j.Field("maxWall", PerfSessionStats.MaxWallInRange(d.Summaries, g.StartMs, g.EndMs));
+            j.Field("maxWall", PerfSessionStats.GroupMaxWall(d, index));
             j.Key("chunks").BeginArray();
             foreach (var c in g.Chunks)
             {
@@ -739,7 +744,7 @@ function setShot(img, src) { if (typeof src === 'string' && src.indexOf('data:im
 add(app, el('h2', null, '히치 (' + D.hitches.length + ')'));
 D.hitches.forEach(function (h) {
   var det = add(app, el('details', 'item')), built = false;
-  add(det, el('summary', null, '#' + h.id + '  ' + sec(h.startMs) + '  길이 ' + num((h.endMs - h.startMs) / 1000, 1) + ' s  초별 최대 ' + num(h.maxWall, 0) + ' ms  청크 ' + h.chunks.length + (h.shot ? '  [화면]' : '')));
+  add(det, el('summary', null, '#' + h.id + '  ' + sec(h.startMs) + '  길이 ' + num((h.endMs - h.startMs) / 1000, 1) + ' s  자기 구간 초별 최대 ' + num(h.maxWall, 0) + ' ms  청크 ' + h.chunks.length + (h.shot ? '  [화면]' : '')));
   det.addEventListener('toggle', function () {
     if (!det.open || built) return; built = true;
     table(det, ['청크', '프레임', '구간', '끝난 이유', '스크린샷 상태', '누락'], h.chunks.map(function (c) {
