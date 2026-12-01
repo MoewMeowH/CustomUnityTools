@@ -14,8 +14,8 @@ AI 에 익숙해지고 익숙해지는 김에 평소 필요하다 느꼈던 툴�
 
 | 도구 | 패키지 | 버전 | 한 줄 설명 |
 | :--- | :--- | :---: | :--- |
-| [HB_InGameConsole](Assets/Tools/HB_InGameConsole/README.md) | `com.hb.ingameconsole` | 1.0.0 | 런타임 인게임 콘솔과 `HLog` 로깅 · Watch · Report |
-| [HB_Cheat](Assets/Tools/HB_Cheat/README.md) | `com.hb.cheat` | 2.0.0 | 개발 · QA용 치트 패널과 Unity CLI 자동화 |
+| [HB_InGameConsole](Assets/Tools/HB_InGameConsole/README.md) | `com.hb.ingameconsole` | 1.3.0 | 런타임 인게임 콘솔과 `HLog` 로깅 · Watch · Report |
+| [HB_Cheat](Assets/Tools/HB_Cheat/README.md) | `com.hb.cheat` | 2.0.1 | 개발 · QA용 치트 패널과 Unity CLI 자동화 |
 | [HB_E2String](Assets/Tools/HB_E2String/README.md) | `com.hb.e2string` | 1.0.0 | 할당 없는 Enum ↔ 문자열 변환 Source Generator |
 | [HB_Build](Assets/Tools/HB_Build/README.md) | `com.hb.custombuild` | 1.0.0 | 멀티 플랫폼 빌드 매니저와 Jenkinsfile 생성기 |
 | [HB_TestFrameworkHelper](Assets/Tools/HB_TestFrameworkHelper/README.md) | `com.hb.testframeworkhelper` | 1.0.0 | 인스펙터 슬롯 · 에셋 건강 검사 QA 헬퍼와 테스트 작성 도우미 |

@@ -127,6 +127,7 @@ CheatSystem.ResumeServerQueue();
 ### 설치와 심볼
 
 - `com.hb.ingameconsole`이 설치돼 있으면 연동 어셈블리가 자동으로 컴파일됩니다 (`versionDefines`).
+- 연동 어셈블리는 다른 코드가 참조하지 않으므로 `[AlwaysLinkAssembly]`로 IL2CPP 코드 스트리핑에서 남깁니다 (없으면 기기에서 오류 없이 독립 패널로 뜸).
 - 콘솔이 패키지가 아니라 Assets 폴더에 있다면, 치트 심볼을 켤 때 `HB_CHEAT_HAS_CONSOLE`도 함께 켜지고 끌 때 함께 꺼집니다 (설정 창에 안내가 보임).
 
 ### 콘솔 탭으로 붙는 조건

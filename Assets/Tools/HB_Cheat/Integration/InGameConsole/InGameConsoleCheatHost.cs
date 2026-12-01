@@ -1,7 +1,11 @@
 using HB.Cheat.UI;
 using InGameConsoleSystem;
 using UnityEngine;
+using UnityEngine.Scripting;
 using UnityEngine.UIElements;
+
+// 아무 어셈블리도 이 어셈블리를 참조하지 않는다 (RuntimeInitializeOnLoadMethod로만 연결). IL2CPP 코드 스트리핑이 통째로 지우지 않게 한다
+[assembly: AlwaysLinkAssembly]
 
 namespace HB.Cheat.Integration
 {

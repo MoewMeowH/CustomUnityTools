@@ -19,6 +19,8 @@ public static partial class InGameConsole
     private static HB_InGameConsoleUI s_UIInstance;
     private static PanelSettings s_DefaultPanelSettings;
     private static bool s_IsInitialized = false;
+    // UI Scale 캐시 (음수 = 아직 안 읽음). 콘솔 UI가 매 프레임 비교하므로 PlayerPrefs를 매번 읽지 않는다
+    private static float s_UiScale = -1f;
 #endif
 
     public static bool IsInitialized
@@ -60,6 +62,7 @@ public static partial class InGameConsole
         s_UIInstance = null;
         s_DefaultPanelSettings = null;
         s_IsInitialized = false;
+        s_UiScale = -1f;
     }
 #endif
 #endif
@@ -190,10 +193,9 @@ public static partial class InGameConsole
 
         var panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
         panelSettings.name = "HB_RuntimePanelSettings";
-        panelSettings.scaleMode = PanelScaleMode.ScaleWithScreenSize;
-        panelSettings.referenceResolution = new Vector2Int(1200, 800);
-        panelSettings.screenMatchMode = PanelScreenMatchMode.MatchWidthOrHeight;
-        panelSettings.match = 0f;
+        // 배율은 콘솔 UI가 화면 · dpi · UI Scale에 맞춰 직접 넣는다 (ComputePanelScale)
+        panelSettings.scaleMode = PanelScaleMode.ConstantPixelSize;
+        panelSettings.scale = ComputePanelScale(Screen.width, CurrentRenderDpi(), Application.isMobilePlatform, UiScale);
         panelSettings.sortingOrder = 1000;
         EnsureThemeStyleSheet(panelSettings);
 
@@ -232,7 +234,100 @@ public static partial class InGameConsole
         if (theme != null)
             panelSettings.themeStyleSheet = theme;
     }
+
+    internal static float CurrentRenderDpi()
+    {
+        var display = Display.main;
+        return RenderDpi(Screen.dpi, Screen.width, Screen.height,
+            display != null ? display.systemWidth : 0, display != null ? display.systemHeight : 0);
+    }
+
+    /// <summary>코드가 만든 기본 패널 설정인지 (UI Scale은 이때만 적용)</summary>
+    internal static bool IsDefaultPanelSettings(PanelSettings panelSettings)
+    {
+        return panelSettings != null && panelSettings == s_DefaultPanelSettings;
+    }
 #endif
+
+    public const float MinUiScale = 0.5f;
+    public const float MaxUiScale = 2f;
+    internal const string UiScalePrefsKey = "HB_InGameConsole.UiScale";
+    private const float ReferenceWidth = 1200f;
+    private const float ReferenceDpi = 160f;
+
+    /// <summary>
+    /// 콘솔 크기 배수 (0.5~2). 인게임에서 바꾼 값(PlayerPrefs)이 있으면 그 값, 없으면 설정 에셋 값 (처음 읽을 때).
+    /// 바꾸면 떠 있는 콘솔에 다음 프레임에 반영되고 PlayerPrefs에 남습니다. 메인 스레드 전용, USE_HLOG가 없으면 1이고 바꿔도 아무것도 하지 않습니다.
+    /// 패키지 기본 패널 설정을 쓸 때만 적용됩니다 (설정 에셋에 PanelSettings를 지정했으면 그 설정을 그대로 씀).
+    /// </summary>
+    public static float UiScale
+    {
+        get
+        {
+#if USE_HLOG
+            if (!HLogCore.RequireMainThread(HLogCore.MainThreadApi.ConsoleUI)) return 1f;
+            if (s_UiScale < 0f)
+            {
+                float value = PlayerPrefs.HasKey(UiScalePrefsKey)
+                    ? PlayerPrefs.GetFloat(UiScalePrefsKey)
+                    : (InGameConsoleSettings.Instance != null ? InGameConsoleSettings.Instance.UiScale : 1f);
+                s_UiScale = ClampUiScale(value);
+            }
+            return s_UiScale;
+#else
+            return 1f;
+#endif
+        }
+        set
+        {
+#if USE_HLOG
+            if (!HLogCore.RequireMainThread(HLogCore.MainThreadApi.ConsoleUI)) return;
+            s_UiScale = ClampUiScale(value);
+            PlayerPrefs.SetFloat(UiScalePrefsKey, s_UiScale);
+            PlayerPrefs.Save();
+#endif
+        }
+    }
+
+    /// <summary>인게임에서 바꾼 UI Scale을 지우고 설정 에셋 값으로 돌아갑니다. 메인 스레드 전용.</summary>
+    public static void ResetUiScale()
+    {
+#if USE_HLOG
+        if (!HLogCore.RequireMainThread(HLogCore.MainThreadApi.ConsoleUI)) return;
+        PlayerPrefs.DeleteKey(UiScalePrefsKey);
+        PlayerPrefs.Save();
+        s_UiScale = -1f;
+#endif
+    }
+
+    internal static float ClampUiScale(float value)
+    {
+        if (float.IsNaN(value) || float.IsInfinity(value)) return 1f;
+        return Mathf.Clamp(value, MinUiScale, MaxUiScale);
+    }
+
+    /// <summary>
+    /// 기본 패널 배율: 화면 너비 1200 기준 (예전 ScaleWithScreenSize와 같음).
+    /// 모바일은 실제 크기가 너무 작아지지 않게 dpi/160 (안드로이드 dp)보다 작게 하지 않는다. 여기에 UI Scale 배수.
+    /// </summary>
+    internal static float ComputePanelScale(int screenWidth, float dpi, bool mobile, float uiScale)
+    {
+        float scale = screenWidth > 0 ? screenWidth / ReferenceWidth : 1f;
+        if (mobile && dpi > 0f) scale = Mathf.Max(scale, dpi / ReferenceDpi);
+        return Mathf.Max(0.1f, scale * ClampUiScale(uiScale));
+    }
+
+    /// <summary>
+    /// Screen.dpi는 기기 화면 기준이라, 해상도를 낮춰 그리면(Resolution Scaling · Screen.SetResolution) 렌더 픽셀당 dpi로 줄인다.
+    /// 회전과 무관하게 긴 변끼리 비교한다. 네이티브 해상도를 모르면 그대로.
+    /// </summary>
+    internal static float RenderDpi(float dpi, int renderWidth, int renderHeight, int nativeWidth, int nativeHeight)
+    {
+        int renderLong = Mathf.Max(renderWidth, renderHeight);
+        int nativeLong = Mathf.Max(nativeWidth, nativeHeight);
+        if (dpi <= 0f || renderLong <= 0 || nativeLong <= 0) return dpi;
+        return dpi * Mathf.Min(1f, (float)renderLong / nativeLong);
+    }
 
     public static void Open()
     {

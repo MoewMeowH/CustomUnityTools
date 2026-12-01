@@ -95,10 +95,15 @@ namespace HB.Cheat.UI
             m_Document.sortingOrder = StandaloneSortingOrder;
             uiObject.SetActive(true);
 
-            if (usesFallback || settings.themeStyleSheet == null)
-                Panel.ApplyFallbackFont(Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"));
-
             m_Standalone = new StandaloneHost(Panel, CheatSystem.Options.ShowFloatingButton);
+
+            // 테마가 없으면 글꼴도 없다 → 패널뿐 아니라 패널 밖 열기 버튼에도 넣는다 (빠지면 버튼 글자가 그려지지 않음)
+            if (usesFallback || settings.themeStyleSheet == null)
+            {
+                var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                Panel.ApplyFallbackFont(font);
+                m_Standalone.ApplyFallbackFont(font);
+            }
             EnsureStandaloneAttached();
             return m_Standalone;
         }
@@ -170,7 +175,10 @@ namespace HB.Cheat.UI
             }
             else
             {
-                m_Panel.SetBottomInsets(0f, keyboard);
+                // 호스트(콘솔)가 패널을 화면 아래보다 올려 두었으면(안전 영역 등) 그만큼은 키보드에 이미 가려지지 않는다
+                float below = m_Panel.worldBound.yMax;
+                float gapBelow = float.IsNaN(below) ? 0f : Mathf.Max(0f, panelHeight - below);
+                m_Panel.SetBottomInsets(0f, Mathf.Max(0f, keyboard - gapBelow));
             }
         }
 
@@ -302,6 +310,12 @@ namespace HB.Cheat.UI
             if (m_FloatingButton.userData is bool show && show)
                 m_FloatingButton.style.display = DisplayStyle.Flex;
             m_Panel.focusController?.focusedElement?.Blur();
+        }
+
+        /// <summary>테마 없이 쓸 때 기본 폰트 (창 · 열기 버튼 모두에 적용)</summary>
+        public void ApplyFallbackFont(Font font)
+        {
+            if (font != null) m_Overlay.style.unityFontDefinition = FontDefinition.FromFont(font);
         }
 
         public void SetSafeArea(float left, float top, float right, float bottom)

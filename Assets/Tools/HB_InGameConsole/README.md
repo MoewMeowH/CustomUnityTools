@@ -51,6 +51,7 @@ LogChannel Generator 설정에서 출력 폴더를 해당 asmdef 폴더 안으�
 | `Auto Create UI` | 켬 | 초기화할 때 콘솔 UI를 만듭니다. 끄면 UI 없이 로그 수집 · Watch 평가만 합니다. |
 | `Show Fps Graph` | 켬 | 좌상단 FPS · 프레임타임 그래프 위젯의 처음 표시 여부입니다. |
 | `Auto Scroll` | 켬 | 로그 목록 자동 스크롤의 처음 값입니다. |
+| `Ui Scale` | 1 | 콘솔 크기 배수(0.5~2). `Panel Settings`를 비워 둘 때만 적용됩니다 (아래 설명). |
 | `Console Visual Tree` | 비움 | 콘솔 UXML을 바꿀 때 지정합니다. 비우면 패키지의 `Resources/HB_InGameConsole.uxml`을 씁니다. |
 | `Panel Settings` | 비움 | 콘솔 패널 설정을 바꿀 때 지정합니다 (아래 설명) |
 
@@ -58,7 +59,14 @@ LogChannel Generator 설정에서 출력 폴더를 해당 asmdef 폴더 안으�
   - `AutoOnGameStart`면 첫 씬 로드 뒤(`AfterSceneLoad`) 콘솔을 자동 초기화합니다.
   - `Manual`이면 `InGameConsole.Initialize()`를 직접 호출해야 콘솔이 만들어집니다.
   - 로그 수집 자체는 설정과 무관하게 씬 로드 전에 시작됩니다.
-- `Panel Settings`를 비우면 코드로 만든 기본값(ScaleWithScreenSize · 기준 해상도 1200×800)을 씁니다. 테마가 비어 있으면 패키지 기본 테마를 채웁니다.
+- `Panel Settings`를 비우면 코드로 만든 기본값을 씁니다. 테마가 비어 있으면 패키지 기본 테마를 채웁니다.
+  - 배율은 화면 너비 1200 기준입니다. 모바일은 실제 크기가 너무 작아지지 않게 `dpi / 160`(안드로이드 dp)보다 작게 하지 않습니다.
+    해상도를 낮춰 그리면(Resolution Scaling · `Screen.SetResolution`) dpi를 렌더 해상도 비율로 줄여 계산합니다.
+  - 여기에 `Ui Scale`을 곱합니다. 인게임 Settings 탭의 `A-` · `A+`로 바꾸면 그 값이 `PlayerPrefs`(`HB_InGameConsole.UiScale`)에 남아 에셋 값보다 우선하고, `Reset`은 에셋 값으로 돌립니다.
+  - 코드에서는 `InGameConsole.UiScale`(읽기 · 쓰기) · `InGameConsole.ResetUiScale()`을 씁니다 (메인 스레드 전용, 떠 있는 콘솔에 다음 프레임 반영).
+  - 화면 크기 · dpi · 배수가 바뀔 때만 다시 계산합니다.
+- `Panel Settings`를 지정하면 그 설정을 그대로 쓰고 `Ui Scale`(Settings 탭의 카드 포함)은 적용하지 않습니다.
+- 콘솔(FPS 위젯 · 열기 버튼 · 콘솔 창)은 `Screen.safeArea` 안에 둡니다 (노치 · 카메라 구멍). 렌더 텍스처에 그리는 패널은 제외합니다.
 - 콘솔 UI는 Unity 6.5 이상에서 `PanelRenderer`, 그 아래에서는 `UIDocument`로 그리며 컴포넌트 정렬 순서(`sortingOrder`)는 9999입니다.
 - `Dont Destroy On Load` · `Show Fps Graph` · `Auto Scroll`은 코드가 만든 콘솔(`[InGameConsole]`, 자동 생성 · `EnsureUIInstance`)에 적용됩니다.
   씬 · 프리팹에 직접 놓은 `HB_InGameConsoleUI`는 그 컴포넌트의 인스펙터 값을 씁니다.
@@ -112,7 +120,8 @@ Scripting Define Symbol은 플랫폼 단위라 Development/Release를 구분하�
 - 대상은 `HLog`를 통한 호출뿐입니다. `Debug.Log`를 직접 호출한 로그는 제거되지 않으며, `USE_HLOG`가 켜진 빌드에서는 콘솔에 수집됩니다.
 - 심볼 이름은 `USE_HLOG`로 고정입니다 (바꿀 수 없음).
 - **이전 버전으로 생성한 `LogChannels.cs`는 Generator 창에서 한 번 다시 생성하세요.**
-  이전 파일은 `[Conditional("UNITY_EDITOR"), Conditional(심볼)]`이라 `USE_HLOG`를 꺼도 에디터에서는 호출이 남습니다.
+  - 이전 파일은 `[Conditional("UNITY_EDITOR"), Conditional(심볼)]`이라 `USE_HLOG`를 꺼도 에디터에서는 호출이 남습니다.
+  - 지워진 `LogError` · `LogException`을 부르는 예전 파일은 컴파일 오류(CS1061)가 납니다. 에디터 창은 그대로 열리니 Generator 창에서 다시 생성하세요.
 
 ---
 
@@ -436,8 +445,11 @@ private void Start()
 
 런타임에서 우상단 `Logs [개수]` 플로팅 버튼을 터치/클릭하여 엽니다.
 
-- **헤더**: `Logs` · `Watch [개수]` · `Settings` 탭(외부 뷰가 있으면 그 뒤에 탭 추가), 로그 레벨 필터, `▼ Bottom`(맨 아래로 이동하고 다시 따라가기), `Clear`, `✕`(닫기).
+- **헤더**: `Logs` · `Watch [개수]` · `Settings` 탭(외부 뷰가 있으면 그 뒤에 탭 추가), 로그 레벨 필터, `▼ Bottom`(맨 아래로 이동하고 다시 따라가기), `Clear`, `X`(닫기).
   제목 옆에 `[FPS/목표 FPS | ms]`를 표시합니다.
+  - 패널 너비가 900보다 좁으면(세로 휴대폰 등) 제목 줄과 버튼 줄로 나뉘고 버튼은 줄바꿈되며, `X`(닫기)는 오른쪽 위에 크게 고정됩니다 (콘솔 창의 `hb-narrow` 클래스).
+    검색 줄과 태그 줄도 나뉘고, 태그 바 · 로그 목록의 가로 스크롤바를 숨깁니다 (끌어서 스크롤).
+  - `Console Visual Tree`에 예전 UXML 사본을 쓰면 `closeButton`을 `headerBar` 바로 아래(툴바 그룹 밖)로 옮겨야 닫기 고정이 적용되고, Settings 탭의 UI Scale 카드(`uiScaleCard`)는 보이지 않습니다.
 - **`Logs` 탭**: 게임 런타임 로그 목록, 로그 레벨 필터(All/Info/Warn/Error), 검색창, 가로 스크롤 채널 필터 바.
   - 검색창: 메시지 검색(대소문자 무시). `!단어`는 그 단어가 들어 있는 줄을 뺍니다.
   - 태그 바: `All Tags` 또는 `#태그#` 버튼 하나를 골라 그 태그 로그만 봅니다.
@@ -450,17 +462,19 @@ private void Start()
   - **Auto Scroll** (`Scroll: ON/OFF`): 맨 아래를 보고 있을 때 새 로그를 따라 내려갑니다.
     위로 스크롤하면 멈추고, 다시 맨 아래로 내리거나 `▼ Bottom`을 누르면 이어서 따라갑니다.
     기본값은 `InGameConsoleSettings`의 `Auto Scroll`, 코드에서는 `InGameConsole.Instance.AutoScroll`로 바꿀 수 있습니다.
+  - **UI Scale** (`A-` · `A+` · `Reset`): 콘솔 크기 배수를 0.1 단위로 바꿉니다 ([콘솔 설정 항목](#콘솔-설정-항목-ingameconsolesettings)). 기본 패널 설정일 때만 보입니다.
   - **Channel Log Enable (Per Channel)**: 프로젝트의 모든 채널(`Common`, `UI` 등)을 칩(Chip) 버튼으로 나열해 **각 채널별로 로그 On/Off**를 따로 제어.
   - **Clear All Log History**: 런타임 로그 히스토리 전체 비우기.
 - **FPS 위젯**
   - 0.12초마다 평균 FPS · ms를 갱신하고, 최근 80프레임의 프레임타임 그래프와 목표 · 경고선을 그립니다.
   - 목표 FPS는 `Application.targetFrameRate`, 없으면 화면 주사율, 그것도 없으면 60입니다.
   - 목표의 90% 이상은 초록, 70% 이상은 노랑, 그 아래는 빨강입니다.
-  - 위젯을 누르면 그래프를 접고 펼칩니다.
+  - 위젯을 누르면 그래프를 접고 펼칩니다. 접으면 위젯도 FPS · ms 글자만큼 줄어듭니다.
 - **메모리와 비용**
   - 콘솔을 처음 열기 전에는 로그 행을 만들지 않고 개수만 갱신합니다.
   - 처음 열 때 최근 로그(최대 1000줄)를 한 번에 만들므로 그 순간 비용이 있습니다.
   - 한 번 만든 행은 닫아도 유지되어(자주 여닫는 경우를 위해), 다시 열 때는 닫혀 있던 동안의 새 로그만 덧붙입니다.
+- IL2CPP 코드 스트리핑이 어셈블리를 통째로 지우지 않도록 `HB.InGameConsole`에 `[AlwaysLinkAssembly]`가 있습니다 (게임 코드가 HLog를 부르지 않고 `Debug.Log`만 콘솔로 보는 경우).
 - 콘솔 UI는 매 프레임 대기 로그 처리와 Watch 평가도 부릅니다.
   다른 코드가 PlayerLoop를 바꿔 HLog 처리 시스템이 빠져도 콘솔이 있는 동안은 처리됩니다.
 
