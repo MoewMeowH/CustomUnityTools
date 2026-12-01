@@ -52,6 +52,13 @@ namespace HB.FrameInspector.Editor
         static async Task<Result> ReadCoreAsync()
         {
             var result = new Result();
+            // 대상이 기기면 기기 쪽 Frame Debugger가 켜져 기기가 멈추고, 끄기가 전달되지 않아 연결을 끊을 때까지 풀리지 않는다 (6000.3.28f1 · Android 실측).
+            if (ProfilerCapture.AttachedToOtherTarget)
+            {
+                result.Error = "Profiler · Frame Debugger가 이 에디터가 아닌 대상(연결된 기기 등)에 붙어 있어 읽지 않음. 읽으면 그 기기가 Frame Debugger 모드로 멈춤";
+                return result;
+            }
+
             Type windowType = Type.GetType(WindowTypeName);
             Type utilType = Type.GetType(UtilityTypeName);
             MethodInfo enable = windowType?.GetMethod("EnableFrameDebugger", Instance);

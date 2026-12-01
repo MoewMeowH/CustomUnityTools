@@ -22,6 +22,7 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_FrameInsp
 2. 게임을 Play하고, 보고 싶은 장면에서 **[캡처]**를 누릅니다.
    - **프레임 수**: 평균 · 최대를 낼 프레임 수 (기본 60).
    - **드로우 목록**: Frame Debugger로 드로우 목록을 읽습니다 (기본 켬). 읽는 동안 Play가 잠깐 일시정지되고 Frame Debugger 창이 열렸다 닫힙니다. 끝나면 원래 상태로 돌아갑니다.
+     Profiler가 연결된 기기 등 에디터가 아닌 대상에 붙어 있으면 읽지 않습니다 (읽으면 그 기기가 Frame Debugger 모드로 멈추고 연결을 끊을 때까지 풀리지 않음).
    - **Profiler 녹화**: 측정이 끝난 뒤 Profiler를 녹화해 `profiler.data`로 남깁니다 (기본 끔, 최대 300프레임). **Profiler 창의 기존 기록이 지워집니다.** Profiler가 연결된 기기 등 에디터가 아닌 대상에 붙어 있으면 녹화하지 않습니다.
    - **카메라**: 오버드로우 · 화면을 그릴 카메라. 비우면 `Camera.main`.
 3. 탭(요약 · 오버드로우 · GPU 패스 · 드로우/셰이더 · CPU · 렌더 그래프)에서 결과를 봅니다.
