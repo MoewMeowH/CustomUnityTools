@@ -168,6 +168,8 @@
 .hb-toolbar-group {
     flex-direction: row;
     align-items: center;
+    flex-grow: 1;
+    justify-content: flex-end;
 }
 
 .hb-toolbar-separator {
@@ -232,8 +234,9 @@
 }
 
 .hb-close-btn {
-    width: 26px;
-    height: 26px;
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
     margin-left: 8px;
     padding-left: 0;
     padding-right: 0;
@@ -252,6 +255,59 @@
 
 .hb-close-btn:hover {
     background-color: rgb(215, 52, 52);
+}
+
+/* 좁은 화면 (패널 너비 900 미만, 세로 휴대폰 등): 제목 줄 / 버튼 줄로 나누고 닫기는 오른쪽 위에 고정 */
+.hb-narrow .hb-header-bar {
+    flex-direction: column;
+    align-items: stretch;
+    padding-left: 10px;
+    padding-right: 10px;
+}
+
+.hb-narrow .hb-header-left {
+    min-height: 36px;
+    padding-right: 48px;
+}
+
+.hb-narrow .hb-toolbar-group {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    margin-top: 4px;
+}
+
+.hb-narrow .hb-filter-btn,
+.hb-narrow .hb-action-btn {
+    margin-top: 2px;
+    margin-bottom: 2px;
+}
+
+/* 좁은 화면: 검색 줄 / 태그 줄로 나눈다. 태그 바 · 로그 가로 스크롤바는 코드가 숨긴다 (ScrollerVisibility) */
+.hb-narrow .hb-sub-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    padding-left: 10px;
+    padding-right: 10px;
+}
+
+.hb-narrow .hb-search-container {
+    width: auto;
+    margin-right: 0;
+    margin-bottom: 4px;
+}
+
+.hb-narrow .hb-tag-scroll {
+    flex-grow: 0;
+}
+
+.hb-narrow .hb-header-bar > .hb-close-btn {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    width: 36px;
+    height: 36px;
+    margin-left: 0;
+    font-size: 16px;
 }
 
 /* 서브 툴바 (검색 및 태그) */
@@ -639,6 +695,19 @@
     font-size: 11px;
     -unity-font-style: bold;
     border-width: 1px;
+}
+
+.hb-scale-buttons {
+    flex-direction: row;
+    flex-shrink: 0;
+}
+
+.hb-scale-btn {
+    min-width: 52px;
+    margin-left: 4px;
+    background-color: rgb(48, 50, 60);
+    border-color: rgb(68, 72, 84);
+    color: rgb(220, 225, 235);
 }
 
 .hb-toggle-on {

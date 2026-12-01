@@ -60,6 +60,11 @@ public class HB_InGameConsoleUI : MonoBehaviour
     private UIDocument uiDocument;
     private VisualElement rootElement;
 
+    // 안전 영역 (노치 · 카메라 구멍): 루트 컨테이너를 그 안으로 들인다. 바뀔 때만 다시 계산
+    private VisualElement safeAreaContainer;
+    private Rect lastSafeArea;
+    private Vector2 lastPanelSize = new Vector2(-1f, -1f);
+
     // View Mode elements
     private Button viewLogsBtn;
     private Button viewWatchBtn;
@@ -115,6 +120,22 @@ public class HB_InGameConsoleUI : MonoBehaviour
     private Button toggleAutoScrollBtn;
     private VisualElement channelTogglesContainer;
     private Button clearAllLogsSettingBtn;
+
+    // UI Scale (패키지 기본 패널 설정일 때만)
+    private VisualElement uiScaleCard;
+    private Label uiScaleValueLabel;
+    private Button uiScaleDownBtn;
+    private Button uiScaleUpBtn;
+    private Button uiScaleResetBtn;
+    private float uiScaleMultiplier = 1f;
+    private int lastScaleScreenWidth = -1;
+    private float lastScaleDpi = -1f;
+    private float lastScaleMultiplier = -1f;
+    private PanelSettings lastScalePanelSettings;
+    private float appliedPanelScale;
+    private const float UiScaleStep = 0.1f;
+    // 패널 너비가 이보다 좁으면 헤더를 두 줄로 (hb-narrow)
+    private const float NarrowPanelWidth = 900f;
 
     // FPS & Graph elements
     private VisualElement fpsWidget;
@@ -457,10 +478,124 @@ public class HB_InGameConsoleUI : MonoBehaviour
         HLogCore.FlushPendingLogs();
         HLogCore.PollWatchGetters();
         UpdatePerformanceMetrics();
+        ApplyPanelScale();
+        ApplySafeArea();
+    }
+
+    /// <summary>기본 패널 설정이면 화면 너비 · dpi · UI Scale로 배율을 넣는다 (바뀔 때만)</summary>
+    private void ApplyPanelScale()
+    {
+        var settings = GetCurrentPanelSettings();
+        int width = Screen.width;
+        float dpi = InGameConsole.CurrentRenderDpi();
+        // 코드에서 InGameConsole.UiScale · ResetUiScale을 불러도 다음 프레임에 반영되도록 캐시 값을 따라간다
+        uiScaleMultiplier = InGameConsole.UiScale;
+        if (settings == lastScalePanelSettings && width == lastScaleScreenWidth
+            && Mathf.Approximately(dpi, lastScaleDpi) && Mathf.Approximately(uiScaleMultiplier, lastScaleMultiplier))
+            return;
+
+        lastScalePanelSettings = settings;
+        lastScaleScreenWidth = width;
+        lastScaleDpi = dpi;
+        lastScaleMultiplier = uiScaleMultiplier;
+
+        bool isDefault = InGameConsole.IsDefaultPanelSettings(settings);
+        if (uiScaleCard != null) uiScaleCard.style.display = isDefault ? DisplayStyle.Flex : DisplayStyle.None;
+        if (!isDefault) return;
+
+        appliedPanelScale = InGameConsole.ComputePanelScale(width, dpi, Application.isMobilePlatform, uiScaleMultiplier);
+        settings.scale = appliedPanelScale;
+        UpdateUiScaleUI();
+    }
+
+    private void ChangeUiScale(float delta)
+    {
+        // 0.1 단위로 맞춰 부동소수 오차가 쌓이지 않게
+        InGameConsole.UiScale = Mathf.Round((InGameConsole.UiScale + delta) * 10f) / 10f;
+    }
+
+    private void OnUiScaleDown() => ChangeUiScale(-UiScaleStep);
+
+    private void OnUiScaleUp() => ChangeUiScale(UiScaleStep);
+
+    private void OnUiScaleReset() => InGameConsole.ResetUiScale();
+
+    private void UpdateUiScaleUI()
+    {
+        if (uiScaleValueLabel != null) uiScaleValueLabel.text = $"x{uiScaleMultiplier:0.0}  (panel {appliedPanelScale:0.00})";
+        if (uiScaleDownBtn != null) uiScaleDownBtn.SetEnabled(uiScaleMultiplier > InGameConsole.MinUiScale + 0.001f);
+        if (uiScaleUpBtn != null) uiScaleUpBtn.SetEnabled(uiScaleMultiplier < InGameConsole.MaxUiScale - 0.001f);
+    }
+
+    /// <summary>Screen.safeArea를 패널 좌표로 바꿔 루트 컨테이너(FPS 위젯 · 열기 버튼 · 콘솔 창)를 그 안에 둔다</summary>
+    private void ApplySafeArea()
+    {
+        if (safeAreaContainer == null || safeAreaContainer.panel == null || Screen.width <= 0 || Screen.height <= 0) return;
+
+        var panelLayout = safeAreaContainer.panel.visualTree.layout;
+        if (float.IsNaN(panelLayout.width) || panelLayout.width <= 0f || panelLayout.height <= 0f) return;
+
+        Rect safe = Screen.safeArea;
+        var panelSize = new Vector2(panelLayout.width, panelLayout.height);
+        if (safe == lastSafeArea && panelSize == lastPanelSize) return;
+        lastSafeArea = safe;
+        lastPanelSize = panelSize;
+
+        ApplyNarrowLayout(panelSize.x < NarrowPanelWidth);
+        if (RendersToTexture()) return;
+
+        float scaleX = panelSize.x / Screen.width;
+        float scaleY = panelSize.y / Screen.height;
+        var s = safeAreaContainer.style;
+        s.left = Mathf.Max(0f, safe.xMin * scaleX);
+        s.right = Mathf.Max(0f, (Screen.width - safe.xMax) * scaleX);
+        s.top = Mathf.Max(0f, (Screen.height - safe.yMax) * scaleY);
+        s.bottom = Mathf.Max(0f, safe.yMin * scaleY);
+    }
+
+    /// <summary>좁은 화면: 헤더 두 줄(USS hb-narrow), 태그 바 · 로그 가로 스크롤바 숨김(터치로 끌어서 스크롤)</summary>
+    private void ApplyNarrowLayout(bool narrow)
+    {
+        consoleWindow?.EnableInClassList("hb-narrow", narrow);
+        // 스크롤바 표시는 ScrollView가 인라인 스타일로 바꾸므로 USS가 아니라 속성으로 정한다
+        var visibility = narrow ? ScrollerVisibility.Hidden : ScrollerVisibility.Auto;
+        if (tagScrollView != null)
+        {
+            tagScrollView.horizontalScrollerVisibility = visibility;
+            tagScrollView.verticalScrollerVisibility = narrow ? ScrollerVisibility.Hidden : ScrollerVisibility.Auto;
+        }
+        if (logScrollView != null) logScrollView.horizontalScrollerVisibility = visibility;
+    }
+
+    // 렌더 텍스처(월드 공간 UI 등)에 그리면 화면 안전 영역과 무관하다
+    private bool RendersToTexture()
+    {
+        var settings = GetCurrentPanelSettings();
+        return settings != null && settings.targetTexture != null;
+    }
+
+    private PanelSettings GetCurrentPanelSettings()
+    {
+        PanelSettings settings = null;
+#if UNITY_6000_5_OR_NEWER
+        if (panelRenderer != null) settings = panelRenderer.panelSettings;
+#endif
+        if (settings == null && uiDocument != null) settings = uiDocument.panelSettings;
+        return settings;
     }
 
     private void BindUIElements()
     {
+        safeAreaContainer = rootElement.Q<VisualElement>("rootContainer");
+        lastPanelSize = new Vector2(-1f, -1f);
+
+        uiScaleCard = rootElement.Q<VisualElement>("uiScaleCard");
+        uiScaleValueLabel = rootElement.Q<Label>("uiScaleValueLabel");
+        uiScaleDownBtn = rootElement.Q<Button>("uiScaleDownBtn");
+        uiScaleUpBtn = rootElement.Q<Button>("uiScaleUpBtn");
+        uiScaleResetBtn = rootElement.Q<Button>("uiScaleResetBtn");
+        lastScalePanelSettings = null;
+        lastScaleScreenWidth = -1;
         openButton = rootElement.Q<Button>("openButton");
         consoleWindow = rootElement.Q<VisualElement>("consoleWindow");
         closeButton = rootElement.Q<Button>("closeButton");
@@ -562,6 +697,9 @@ public class HB_InGameConsoleUI : MonoBehaviour
         if (toggleFpsWidgetBtn != null) toggleFpsWidgetBtn.clicked += ToggleFpsWidget;
         if (toggleAutoScrollBtn != null) toggleAutoScrollBtn.clicked += ToggleAutoScroll;
         if (clearAllLogsSettingBtn != null) clearAllLogsSettingBtn.clicked += ClearConsole;
+        if (uiScaleDownBtn != null) uiScaleDownBtn.clicked += OnUiScaleDown;
+        if (uiScaleUpBtn != null) uiScaleUpBtn.clicked += OnUiScaleUp;
+        if (uiScaleResetBtn != null) uiScaleResetBtn.clicked += OnUiScaleReset;
 
         if (filterAllButton != null) filterAllButton.clicked += onFilterAllClicked;
         if (filterInfoButton != null) filterInfoButton.clicked += onFilterInfoClicked;
@@ -617,6 +755,9 @@ public class HB_InGameConsoleUI : MonoBehaviour
         if (toggleFpsWidgetBtn != null) toggleFpsWidgetBtn.clicked -= ToggleFpsWidget;
         if (toggleAutoScrollBtn != null) toggleAutoScrollBtn.clicked -= ToggleAutoScroll;
         if (clearAllLogsSettingBtn != null) clearAllLogsSettingBtn.clicked -= ClearConsole;
+        if (uiScaleDownBtn != null) uiScaleDownBtn.clicked -= OnUiScaleDown;
+        if (uiScaleUpBtn != null) uiScaleUpBtn.clicked -= OnUiScaleUp;
+        if (uiScaleResetBtn != null) uiScaleResetBtn.clicked -= OnUiScaleReset;
 
         if (filterAllButton != null && onFilterAllClicked != null) filterAllButton.clicked -= onFilterAllClicked;
         if (filterInfoButton != null && onFilterInfoClicked != null) filterInfoButton.clicked -= onFilterInfoClicked;

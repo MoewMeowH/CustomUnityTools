@@ -44,6 +44,9 @@ namespace InGameConsoleSystem
         [SerializeField] private bool showFpsGraph = true;
         [Tooltip("맨 아래를 보고 있을 때 새 로그를 따라 자동으로 스크롤합니다. 위로 스크롤하면 멈추고, 다시 맨 아래로 내리면 이어서 따라갑니다.")]
         [SerializeField] private bool autoScroll = true;
+        [Tooltip("콘솔 크기 배수 (0.5~2). 패키지 기본 패널 설정을 쓸 때만 적용됩니다. 인게임 Settings 탭에서 바꾸면 그 값(PlayerPrefs)이 우선합니다.")]
+        [Range(0.5f, 2f)]
+        [SerializeField] private float uiScale = 1f;
 
         [Header("Resources")]
         [SerializeField] private VisualTreeAsset consoleVisualTree;
@@ -77,6 +80,12 @@ namespace InGameConsoleSystem
         {
             get => autoScroll;
             set => autoScroll = value;
+        }
+
+        public float UiScale
+        {
+            get => uiScale;
+            set => uiScale = value;
         }
 
         public VisualTreeAsset ConsoleVisualTree
