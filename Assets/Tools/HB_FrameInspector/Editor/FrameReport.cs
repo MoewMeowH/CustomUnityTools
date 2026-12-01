@@ -71,7 +71,7 @@ namespace HB.FrameInspector.Editor
     public class ReportMeta
     {
         public string tool = "HB_FrameInspector";
-        public string toolVersion = "1.0.0";
+        public string toolVersion = "1.0.1";
         public string capturedAt;
         public string unityVersion;
         public string renderPipeline;

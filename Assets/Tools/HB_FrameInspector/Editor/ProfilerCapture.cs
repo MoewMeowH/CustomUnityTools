@@ -14,7 +14,10 @@ namespace HB.FrameInspector.Editor
     internal static class ProfilerCapture
     {
         // ProfilerConnection::kEditorGuid — Profiler가 이 에디터 자신에 붙어 있을 때의 connectedProfiler 값
-        const int EditorConnection = -1;
+        internal const int EditorConnection = -1;
+
+        /// <summary>Profiler · Frame Debugger 대상이 이 에디터가 아닌지 (연결된 기기 등). 두 창은 같은 연결 대상을 쓴다.</summary>
+        internal static bool AttachedToOtherTarget => ProfilerDriver.connectedProfiler != EditorConnection;
         const string TempPrefix = "HBFrameInspector_";
         public const int MaxFrames = 300;
 
@@ -33,7 +36,7 @@ namespace HB.FrameInspector.Editor
         public static async Task<Output> RecordAsync(int frames, Func<Task> nextFrame)
         {
             var output = new Output();
-            if (ProfilerDriver.connectedProfiler != EditorConnection)
+            if (AttachedToOtherTarget)
             {
                 output.Report.unavailableReason = "Profiler가 이 에디터가 아닌 대상(연결된 기기 등)에 붙어 있어 녹화하지 않음";
                 return output;
