@@ -10,7 +10,7 @@ argument-hint: <모드 이름> <요청>
    - `research_main` · `crash_main` · `design_high`면 아래 "모드별 절차"의 해당 절을 따른다 (research_main 웹 수집은 **web-searcher** 서브에이전트에 맡기고 지휘자가 확인한다).
    - `parallel_main`이면 작업 명세를 구체적으로 쓴다 (입출력, 제약, 대상 파일의 관련 부분).
 2. 네 판단이 필요한 모드(design_* 등)면 너의 의견을 먼저 정리해두되 input에는 넣지 않는다.
-   - `perf_main` · `perf_high`이고 대상이 디스크에 있는 코드면 ownReview는 검토형 리뷰어가 쓴다. 기본은 **API 리뷰 `sub_perf`**(`/self-review` "API 리뷰"와 같다), 서브에이전트일 때는 **perf-reviewer**. 순서는 두 갈래 공통으로 `/cross-review` 2-1~2-4와 같다:
+   - `perf_main` · `perf_high`이고 대상이 디스크에 있는 코드면 ownReview는 검토형 리뷰어가 쓴다. 기본은 **perf-reviewer** 서브에이전트 (`perf_main` · `perf_high` 모두) — API 리뷰(`sub_perf`)도 Codex sol이라 외부 perf_*의 sol(Codex)과 같은 모델 둘이 된다. 사용자가 API 리뷰를 고르면 `sub_perf`(`/self-review` "API 리뷰"와 같다). 순서는 두 갈래 공통으로 `/cross-review` 2-1~2-4와 같다:
      1. 지휘자 검토를 먼저 작업 로그에 저장한다.
      2. API: `run_mode("sub_perf")`를 context로 부른다. / 서브에이전트: `subagent_in/<날짜>_<주제>/`에 명령으로 복사·SHA-256 확인(`.claude/mistakes/perf-reviewer.md`에 항목이 있으면 `_SUBAGENT_MISTAKES.md`로 함께) → perf-reviewer 호출.
      3. 형식을 어겼거나 중단됐으면(API는 `## 읽은 파일`에 절대 경로 · `..`가 있어도) 멈추고 사용자에게 알린다.
@@ -49,7 +49,7 @@ argument-hint: <모드 이름> <요청>
 2. `run_mode("crash_main", input, context, ownReview)`
    * input: 심볼 변환된 콜스택, 로그 핵심 줄, 환경(Unity 버전·플랫폼·기기·SDK). Windows 덤프는 WinDbg `!analyze -v` 같은 분석 결과 텍스트. 파일 경로·계정·키·내부 URL은 뺀다 (클래스·함수 이름은 괜찮음).
    * context: 콜스택과 관련된 코드.
-   * 흐름: 분류(argon, 의심 사항 + 검색 목록) → 검색(luna, 웹검색 최대 12회, 항목마다 출처·확신도).
+   * 흐름: 분류(carbon, 의심 사항 + 검색 목록) → 검색(luna, 웹검색 최대 12회, 항목마다 출처·확신도).
 3. 결과를 내 조사와 대조해 채택·기각·종합한다.
    * `[경고] 검색 결과에 없는 URL` 줄에 나온 URL은 근거로 쓰지 않는다 (서버 대조 결과).
    * 확신도 '의심'·'근거 약함'은 가설로만 다룬다.
@@ -59,8 +59,7 @@ argument-hint: <모드 이름> <요청>
 ### 에이전트(모델) 교체
 
 사용자가 "고급 모델로", "Gemini로 다시" 처럼 **명시적으로 요청했을 때만** `run_mode`의 `agents`를 쓴다.
-* 형식: `"원래이름=새이름"` (해당 에이전트만) 또는 `"*=새이름"` (모든 단계). 이름은 `list_modes`의 `에이전트:` 줄 참고.
-* `*_high`처럼 서로 다른 모델을 비교하는 모드에서는 `*`를 쓰지 말고 바꿀 에이전트만 지정한다 (전부 같은 모델이 되면 비교 의미가 없음).
+* 형식: `"원래이름=새이름"` (해당 에이전트만) 또는 `"*=새이름"` (모든 단계 — 서로 다른 에이전트를 쓰는 모드에서는 서버가 거절). 이름은 `list_modes`의 `에이전트:` 줄 참고.
 * 모델별 덧붙임(서버 폴더 `prompts/<역할>/<에이전트>.md`, `list_modes`의 `모델별 덧붙임:` 줄)은 교체 뒤 에이전트에 붙는다. 덧붙임은 **골든 사례가 있는 역할에만** 지휘자가 만들고, 골든 기준점은 (역할, 에이전트) 단위로 잡는다.
 
 ## run_mode 공통 규칙
@@ -128,3 +127,4 @@ argument-hint: <모드 이름> <요청>
 Quota(`[실패] Quota` — 크레딧·한도 소진)나 429 실패 뒤에는 바로 재실행하지 않는다. 사용자가 충전했다고 해도
 가장 작은 호출 1회(예: 골든 리뷰 사례 하나)로 정상인지 확인한 다음 일괄 실행(골든 반복 등)을 한다.
 단, API 리뷰(`sub_*` — Codex, 한도 소진이면 claude-cli)는 예외다: 서버가 Quota 뒤 1시간 동안 호출 없이 `[실패] Quota (최근)`를 돌려주고, 그 뒤 첫 리뷰가 확인 호출이 된다 — 따로 확인 호출을 하지 않고 그동안은 서브에이전트로 대신한다 (`/self-review` "API 리뷰").
+`sub_*` 밖의 Codex 단계(review_main · design · preflight 등 sol 자리)는 대체 없이 `[실패] Quota`로 끝난다 — 사용자에게 알리고, 다시 부를 때는 `agents`에 `codex_cli_sol=gpt_main_sol`처럼 그 이름만 바꾼다 (`*=`는 Gemini · DeepSeek 단계까지 바꾼다).
