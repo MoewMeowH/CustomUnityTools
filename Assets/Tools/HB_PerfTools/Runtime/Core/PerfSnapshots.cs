@@ -70,8 +70,11 @@ namespace HB.Perf
     internal sealed class ScreenshotBuffer
     {
         public readonly byte[] Rgba;
+        /// <summary>히치 그룹 번호, Manual이면 수동 저장 번호</summary>
         public int Width, Height, GroupId;
         public bool UvStartsAtTop;
+        /// <summary>수동 저장 스크린샷 (manual/&lt;id&gt;.rgb). 아니면 히치 (hitches/&lt;group&gt;.rgb)</summary>
+        public bool Manual;
         private int m_InUse;
 
         public ScreenshotBuffer(int maxPixels)

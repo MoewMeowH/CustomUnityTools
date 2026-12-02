@@ -63,18 +63,21 @@ namespace HB.Perf.Editor
                 m_Loaded.Add(snap);
                 m_DetailFrames.AddRange(snap.Frames);
             }
-            if (group.ScreenshotPath != null)
-            {
-                var img = PerfScreenshotConverter.Read(group.ScreenshotPath, out string error);
-                if (img != null)
-                {
-                    m_Shot = PerfScreenshotConverter.ToTexture(img);
-                    m_ShotNote = $"{img.Width}×{img.Height} · uvStartsAtTop={(img.UvStartsAtTop ? 1 : 0)}" +
-                                 (img.UvStartsAtTop ? "" : " (아래 → 위 줄 순서로 보고 뒤집음 — 이 그래픽 API에서는 방향을 확인하지 않음)");
-                }
-                else m_ShotNote = "스크린샷을 읽지 못함: " + error;
-            }
+            LoadShot(group.ScreenshotPath);
             PrepareDetail(m_Loaded.Count > 0 ? m_Loaded[m_Loaded.Count - 1].Meta : null, group.EndMs);
+        }
+
+        private void LoadShot(string rgbPath)
+        {
+            if (rgbPath == null) return;
+            var img = PerfScreenshotConverter.Read(rgbPath, out string error);
+            if (img != null)
+            {
+                m_Shot = PerfScreenshotConverter.ToTexture(img);
+                m_ShotNote = $"{img.Width}×{img.Height} · uvStartsAtTop={(img.UvStartsAtTop ? 1 : 0)}" +
+                             (img.UvStartsAtTop ? "" : " (아래 → 위 줄 순서로 보고 뒤집음 — 이 그래픽 API에서는 방향을 확인하지 않음)");
+            }
+            else m_ShotNote = "스크린샷을 읽지 못함: " + error;
         }
 
         private void SelectManual(int index)
@@ -84,6 +87,7 @@ namespace HB.Perf.Editor
             var snap = PerfSessionReader.ReadSnapshot(m_Data.ManualSaves[index].Path);
             m_Loaded.Add(snap);
             m_DetailFrames.AddRange(snap.Frames);
+            LoadShot(m_Data.ManualSaves[index].ScreenshotPath);
             PrepareDetail(snap.Meta, snap.Meta?.requestedAtMs ?? 0);
         }
 
@@ -205,9 +209,11 @@ namespace HB.Perf.Editor
             if (m.gaps.Length > 0) Row("그때까지 누락", string.Join(", ", m.gaps.Select(p => p.Kind + " " + p.Count)));
             var states = m_Data.Events.Where(e => e.kind == "manual_save" && (long)e.value == m.requestId).Select(e => e.text2).ToArray();
             if (states.Length > 0) Row("상태", string.Join(" → ", states));
+            if (m.screenshot != null && entry.ScreenshotPath == null) Row("스크린샷", m.screenshot);
             foreach (var w in m_Loaded.SelectMany(s => s.Warnings)) EditorGUILayout.HelpBox(w, MessageType.Warning);
 
             DrawFrameGraph(m_DetailFrames);
+            DrawShot("스크린샷 — 수동 저장을 받은 프레임");
             DrawOpenScopes(m, m.requestedAtMs);
             DrawEventsInRange(m.startMs, m.endMs);
         }
@@ -256,11 +262,11 @@ namespace HB.Perf.Editor
             return string.Join("|", names);
         }
 
-        private void DrawShot()
+        private void DrawShot(string title = "스크린샷 — 히치 감지 직후 프레임 (히치가 난 그 프레임이 아님)")
         {
             if (m_ShotNote == null) return;
             EditorGUILayout.Space(4);
-            EditorGUILayout.LabelField("스크린샷 — 히치 감지 직후 프레임 (히치가 난 그 프레임이 아님)", EditorStyles.boldLabel);
+            EditorGUILayout.LabelField(title, EditorStyles.boldLabel);
             EditorGUILayout.LabelField(m_ShotNote, EditorStyles.miniLabel);
             if (m_Shot == null) return;
             float w = Mathf.Min(m_Shot.width, position.width - 300);

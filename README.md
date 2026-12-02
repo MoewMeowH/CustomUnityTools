@@ -21,7 +21,7 @@ AI 에 익숙해지고 익숙해지는 김에 평소 필요하다 느꼈던 툴�
 | [HB_TestFrameworkHelper](Assets/Tools/HB_TestFrameworkHelper/README.md) | `com.hb.testframeworkhelper` | 1.0.0 | 인스펙터 슬롯 · 에셋 건강 검사 QA 헬퍼와 테스트 작성 도우미 |
 | [HB_ScreenRecorder](Assets/Tools/HB_ScreenRecorder/README.md) | `com.hb.screenrecorder` | 1.0.0 | GameView 녹화 · 스크린샷과 진단 데이터 덤프 |
 | [HB_FrameInspector](Assets/Tools/HB_FrameInspector/README.md) | `com.hb.frameinspector` | 1.0.0 | 오버드로우 · 프레임 시간 · 패스별 GPU · 렌더 그래프 리포트, 전후 비교 · 회귀 검사, AI용 내보내기 |
-| [HB_PerfTools](Assets/Tools/HB_PerfTools/README.md) | `com.hb.perftools` | 1.0.1 | 실기기 · QA 빌드용 성능 블랙박스 — 60초 링 · 히치 자동 저장 · ATrace 마커 · 비정상 종료 표시 · 뷰어 · adb 가져오기 · HTML / report.md · 메모리 인구 조사 · Android 발열 · 메모리 신호 |
+| [HB_PerfTools](Assets/Tools/HB_PerfTools/README.md) | `com.hb.perftools` | 1.1.0 | 실기기 · QA 빌드용 성능 블랙박스 — 60초 링 · 히치 자동 저장 · ATrace 마커 · 비정상 종료 표시 · 뷰어 · adb 가져오기 · HTML / report.md · 메모리 인구 조사 · Android 발열 · 메모리 신호 · PC 원격 명령 · 실시간 감시 |
 
 도구 이름을 누르면 상세 문서로 갑니다. 도구마다 할 수 있는 일은 [도구별 기능](#도구별-기능)에 있습니다.
 
@@ -117,6 +117,7 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_PerfTools
 - 강제 종료 · 크래시 뒤 다음 실행에서 "비정상 종료"를 표시합니다.
 - 에디터 뷰어(`Tools > HB > Perf Tools > Viewer`)로 타임라인 · 히치 상세 · 이벤트를 보고, Android 기기 세션은 adb로 가져옵니다. 세션을 단독 HTML 한 장 · AI용 report.md로 내보냅니다.
 - 씬 전환 뒤 · `Perf.Census(라벨)`로 메모리 인구 조사를 남기고 같은 라벨끼리 늘어난 객체(누수 후보)를 비교합니다. Android에서는 발열 상태 · 발열 여유 · 시스템 메모리 · 배터리를 1초 요약에 같이 기록합니다.
+- 개발 빌드에서는 PC가 adb로 붙어 실행 중에 저장 · 인구 조사 · 메모리 스냅샷을 명령하고, Python 감시 스크립트가 1초 요약을 실시간으로 읽어 메모리 증가 · 과부하 때 자동으로 저장합니다.
 
 ---
 

@@ -15,8 +15,9 @@ Unity Profiler를 대신하지 않습니다. "문제가 난 그 순간"을 남�
 | 세션을 단독 HTML 한 장 · AI용 report.md로 내보내기 | [내보내기](#내보내기) |
 | 씬 전환 뒤 · `Perf.Census`로 메모리 인구 조사, 같은 라벨끼리 늘어난 것(누수 후보) 비교 | [메모리 인구 조사](#메모리-인구-조사-census) |
 | Android 발열 상태 · 발열 여유 · 시스템 메모리 · 배터리를 1초 요약에 같이 기록 | [기기 신호](#기기-신호) |
+| PC(adb)에서 실행 중에 저장 · 인구 조사 · 메모리 스냅샷 명령, 1초 요약 실시간 감시 · 이상 때 자동 명령 (Python) | [원격 감시 · 명령](#원격-감시--명령-pc) |
 
-> 녹화 코어(1단계), 뷰어 · adb 가져오기 · HTML · report.md(2단계), 메모리 인구 조사 · Android 기기 신호(3단계)가 들어 있습니다.
+> 녹화 코어(1단계), 뷰어 · adb 가져오기 · HTML · report.md(2단계), 메모리 인구 조사 · Android 기기 신호(3단계), 원격 감시 · 명령(1.1)이 들어 있습니다.
 > iOS 발열 · 메모리 신호와 iOS 세션 가져오기는 범위 밖입니다 (런타임 녹화 자체는 iOS · PC에서도 돕니다).
 
 ---
@@ -122,7 +123,9 @@ Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은
 | `census/<seq>.json` | 인구 조사 한 번: 라벨 · 방식 · 객체 수 · 단계별 비용, 그때 메모리, 전체 타입별 개수, 추적 타입별 이름 · 개수 · 크기 (상위 K + 나머지) |
 | `hitches/<group>_<chunk>.ndjson` | 첫 줄 메타(그룹 · 청크 · 끝난 이유 · 스크린샷 상태 · 열린 스코프), 다음 줄부터 전 해상도 프레임 |
 | `hitches/<group>.rgb` | 히치 스크린샷 원본 (긴 변 480px RGB24 + 머리). 가져올 때 뷰어가 옆에 PNG를 만듭니다 |
-| `manual/<id>.ndjson` | `SaveNow` 결과: 메모 · 담긴 초 · 열린 스코프 + 프레임 |
+| `manual/<id>.ndjson` | `SaveNow` 결과: 메모 · 담긴 초 · 스크린샷 상태 · 열린 스코프 + 프레임 |
+| `manual/<id>.rgb` | `SaveNow`를 받은 프레임의 스크린샷 (히치 스크린샷과 같은 형식 · 설정 · 쿨다운 · 세션 상한을 같이 씀) |
+| `memory/<seq>.snap` | 원격 `snapshot` 명령의 메모리 스냅샷 (Memory Profiler 패키지로 엽니다). 저장 한도(`Max Storage MB`) · 보관 정리 크기에 세지 않고, 세션 폴더와 함께 `Max Sessions`로 지워집니다 |
 | `session.lock` | 시작 때 생기고 정상 종료 때 지워짐 |
 
 - 카운터는 `ProfilerRecorder`로 릴리즈 플레이어에서 열리는 것만 씁니다. 값은 "마지막으로 끝난 측정값"이며 몇 프레임 늦은 값인지는 가정하지 않습니다 (`counterAttribution: "lastCompleted"`).
@@ -179,6 +182,80 @@ Android 플레이어에서 `AndroidJavaObject`로 직접 읽습니다 (메인 �
 - CPU 클럭(`/sys`)은 읽지 않습니다 (기기마다 다르고 막혀 있는 경우가 많음).
 
 ---
+
+## 원격 감시 · 명령 (PC)
+
+녹화 중인 앱에 PC가 adb로 붙어 명령을 보내고, 1초 요약을 실시간으로 읽습니다. 지휘자(AI) · 사람이 "지금 저장"을 하거나, 감시 스크립트가 메모리 증가 · 과부하를 잡아 자동으로 저장합니다.
+
+### 켜는 조건
+
+설정 `Remote Commands`(기본 `DevelopmentBuildsOnly`)와 `Remote Port`(기본 34990)입니다.
+
+| 값 | 여는 빌드 |
+|---|---|
+| `Off` | 열지 않음 |
+| `DevelopmentBuildsOnly` | Development 빌드만 (QA 릴리즈 빌드에서는 열지 않음) |
+| `AllBuilds` | QA 릴리즈 빌드에서도 엶 |
+
+- Android 플레이어에서만 엽니다 (토큰을 logcat으로만 내보내므로). 에디터 Play Mode · 다른 플랫폼에서는 열지 않습니다.
+- 포트를 쓰고 있거나 `Remote Port`가 1~65535 밖이면 녹화는 그대로 하고 원격만 끕니다 (`header.json` `features.remote`).
+- 기본 포트는 Unity 에디터 · 플레이어 연결(Profiler)이 쓰는 34999를 피했습니다.
+- 빌드 심볼에 `HB_PERF`와 `LIVE`가 같이 있으면(출시 빌드 경고와 같은 조건) 빌드에 넣는 설정 사본의 `Remote Commands`를 `Off`로 바꿉니다. 원본 설정은 그대로입니다.
+- **1.0.x에서 올릴 때**: 설정 에셋에 이 필드가 없으면 기본값 `DevelopmentBuildsOnly`로 읽혀, Development Android 빌드에서는 따로 켜지 않아도 원격이 열립니다. 원하지 않으면 `Off`로 바꿉니다.
+
+### 기기 쪽
+
+- 소켓은 기기의 `127.0.0.1`에만 열립니다. PC는 `adb forward tcp:<포트> tcp:<포트>`로 붙습니다 (스크립트가 합니다).
+- 연결 하나에 명령 한 줄 · 답 JSON 한 줄, 동시 연결 4개까지입니다. 연결한 뒤 5초 안에 한 줄(512자 이하)이 와야 하고, 넘으면 끊습니다.
+- 앱이 백그라운드에 있으면 프레임이 돌지 않아 명령은 앱이 다시 앞에 올 때까지 기다립니다 (최대 300초, 넘으면 오류로 답하고 그 명령은 실행하지 않습니다).
+- 모든 명령 끝에 `token=<토큰>`이 있어야 합니다. 토큰은 세션 시작 때 무작위로 만들고 logcat(태그 `HBPerf`) 요약 줄에만 씁니다. Android에서 같은 기기의 다른 앱도 127.0.0.1에 붙을 수 있지만 남의 logcat은 읽지 못하므로, 토큰 없이는 명령이 거절됩니다.
+- 원격이 켜지면 1초 요약을 logcat에도 한 줄 씁니다: `{"token":…,"pid":…,"session":…,"s":{summary_1s 한 줄과 같은 필드}}` (Android만, 쓰기 스레드가 `liblog`로 씀).
+
+| 명령 | 하는 일 | 답 |
+|---|---|---|
+| `status` | 앱 · 기기 · 세션 이름 · 세션 폴더 · 프레임 수 · 히치 수 | |
+| `save [memo=..]` | `Perf.SaveNow` (최근 60초 + 스크린샷) | 파일을 다 쓴 뒤(스크린샷은 최대 5초 더 기다림) `file` · `screenshot`(상태: written · disabled · skipped(…) 등) · `screenshotFile` |
+| `census [label=..]` | `Perf.Census` | 파일을 다 쓴 뒤 `file` |
+| `snapshot` | `MemoryProfiler.TakeSnapshot` → `memory/<seq>.snap` | 다 쓴 뒤 `file` (최대 240초 — 넘으면 오류로 답하지만 그 스냅샷이 끝날 때까지 다음 `snapshot`은 busy) |
+| `mark name=..` | `Perf.Mark` | 바로 |
+
+- 값은 영문 · 숫자 · `_ - .`만, 64자까지 (처음 · 끝은 `.` 아님).
+- `events.ndjson`의 `remote` 이벤트: `save` · `census` · `snapshot`이 끝날 때(ok/error), 토큰이 틀린 명령(세션마다 처음 3건, 그 뒤는 10초마다 개수 한 건). `status` · `mark`와 바로 거절한 명령은 남기지 않습니다. `status` 답의 `unauthorized`는 토큰이 틀린 명령 누계입니다.
+- 메모리 스냅샷은 그 순간 앱이 멈춥니다. Development 빌드가 아니면 실패할 수 있습니다.
+- 메모리 스냅샷 · 스크린샷 · 로그에는 로그인 토큰 · 개인 정보가 담길 수 있습니다. 기기의 `Android/data/<앱 id>/files/HBPerf/`에 세션과 함께 남으니, 공유 기기에서는 받은 뒤 앱 데이터를 지웁니다.
+
+### PC 스크립트 (`Tools~/`, Python 3 표준 라이브러리만)
+
+패키지 폴더의 `Tools~/`에 있습니다 (UPM으로 받았으면 `Library/PackageCache/com.hb.perftools@…/Tools~/`).
+
+```text
+python perf_cmd.py status
+python perf_cmd.py save --memo boss_lag      # 최근 60초 + 스크린샷
+python perf_cmd.py census --label lobby
+python perf_cmd.py snapshot
+python perf_cmd.py mark boss_start
+python perf_cmd.py pull                      # 지금 세션 폴더 전체
+python perf_watch.py                         # 상시 감시 (Ctrl+C로 끝)
+```
+
+- 공통 옵션: `--serial` · `--port` · `--package`(앱 id — 주면 그 앱 프로세스가 쓴 logcat 줄만 믿고, `status`의 앱 id도 같아야 붙음. 같은 기기에 다른 앱이 많을 때 권장) · `--out`(기본 `HBPerfSessions`, 현재 폴더 기준) · `--config`(JSON, 기본은 스크립트 옆 `perf_config.json`이 있으면 — 예시는 `perf_config.example.json`).
+- adb는 `HB_ADB` → `PATH` → `ANDROID_HOME` · `ANDROID_SDK_ROOT` → Android Studio 기본 SDK → Unity Android 모듈 순으로 찾습니다.
+- 가져온 파일은 `<out>/<세션>/` 아래 기기와 같은 자리에 둡니다 (`header.json` · `summary_1s.ndjson` · `events.ndjson` + 명령 결과 파일). 프로젝트 루트에서 실행하면 뷰어 기본 세션 폴더(`HBPerfSessions/`)와 같아서 뷰어에서 바로 열립니다. 출력 폴더에는 `.gitignore`(`*`)가 저절로 생깁니다.
+  - 녹화 중에 가져온 세션은 아직 끝나지 않아 뷰어가 "비정상 종료"로 표시합니다. 세션이 끝난 뒤 다시 가져오면(`perf_cmd.py pull` · [Android 가져오기]) 사라집니다.
+- 명령 기록은 `<out>/perf_remote_events.jsonl`에 남습니다.
+
+`perf_watch.py` 판정 (설정 JSON으로 바꿈):
+
+| 규칙 | 조건 (기본) | 명령 |
+|---|---|---|
+| 시작 기준 | 앱을 찾은 뒤 첫 요약 | `census label=watch` |
+| 메모리 증가 | `totalMem`의 180초 직선 기울기 ≥ 64 KB/s, R² ≥ 0.8 | `census label=watch` (같은 라벨이라 뷰어가 앞 조사와 바로 비교, 사유는 `perf_remote_events.jsonl`의 `reason`) |
+| 과부하 | 1초 평균 프레임 > 33.3 ms가 5초 이상 이어짐 | `save memo=overload` |
+| 발열 | 요약의 `thermalStatus`가 오름 | 기록만 |
+
+- 같은 사유는 120초(`cooldown_sec`) 동안 다시 내지 않고, 명령 직후 5초의 요약은 판정에서 뺍니다. 일시정지 줄은 과부하 연속을 끊습니다.
+- 요약이 15초(`stale_sec`) 동안 없으면(앱 재시작 · 백그라운드) 토큰을 다시 찾습니다. 새 세션이면 판정을 처음부터 합니다.
+- 같은 PC에 기기 여러 대를 붙이면 `--serial`과 기기마다 다른 `--port`를 씁니다 (adb forward는 PC 포트 하나에 기기 하나).
 
 ## 뷰어 · 가져오기
 
@@ -285,6 +362,8 @@ Package Manager의 HB_PerfTools 항목에서 **Samples > Perf Cheat**를 Import�
 | Record HLog Warnings And Errors | 켬 | HLog 경고 이상을 이벤트로 |
 | Export Android Trace | 켬 | ATrace 내보내기 |
 | Max Sessions / Max Storage MB | 20 / 200 | 보관 세션 수 · 저장 한도 (큰 파일 · 1초 기록 각각) |
+| Remote Commands | DevelopmentBuildsOnly | 원격 명령 소켓 · logcat 요약을 여는 빌드 ([원격 감시 · 명령](#원격-감시--명령-pc)) |
+| Remote Port | 34990 | 기기 127.0.0.1 포트 |
 
 ---
 

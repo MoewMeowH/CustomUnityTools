@@ -61,7 +61,22 @@ namespace HB.Perf.Editor
                 sb.AppendLine("히치 스크린샷 (히치 감지 직후 프레임, 세션 폴더 기준 — 웹 AI에는 직접 첨부):");
                 foreach (string s in shots) sb.AppendLine("- " + s);
             }
+            var manualShots = data.ManualSaves.Where(m => m.ScreenshotPath != null)
+                .Select(m => SessionSchema.ManualFolder + "/" + Path.GetFileName(ShotFile(m.ScreenshotPath)))
+                .ToList();
+            if (manualShots.Count > 0)
+            {
+                sb.AppendLine("수동 저장 스크린샷 (저장을 받은 프레임, 세션 폴더 기준):");
+                foreach (string s in manualShots) sb.AppendLine("- " + s);
+            }
             return sb.ToString();
+        }
+
+        /// <summary>옆에 PNG가 있으면 PNG, 없으면 .rgb</summary>
+        private static string ShotFile(string rgbPath)
+        {
+            string png = PerfScreenshotConverter.PngPathFor(rgbPath);
+            return File.Exists(png) ? png : rgbPath;
         }
 
         public static string Build(PerfSessionData d, PerfSessionStats s)
@@ -118,7 +133,7 @@ namespace HB.Perf.Editor
                 }
                 if (h.features != null)
                 {
-                    rows.Add(new[] { "기능", $"ATrace {h.features.androidTrace} · 스크린샷 {h.features.screenshot} · Census {h.features.census ?? "-"}" });
+                    rows.Add(new[] { "기능", $"ATrace {h.features.androidTrace} · 스크린샷 {h.features.screenshot} · Census {h.features.census ?? "-"} · 원격 {h.features.remote ?? "-"}" });
                     rows.Add(new[] { "기기 신호", $"발열 {h.features.thermal ?? "-"} · 발열 여유 {h.features.thermalHeadroom ?? "-"} · 메모리 {h.features.memorySignals ?? "-"} · 배터리 {h.features.battery ?? "-"}" });
                 }
             }
@@ -321,13 +336,14 @@ namespace HB.Perf.Editor
                 var meta = m.Meta;
                 if (meta == null)
                 {
-                    rows.Add(new[] { Path.GetFileName(m.Path), "-", "메타를 읽지 못함", "-", "-" });
+                    rows.Add(new[] { Path.GetFileName(m.Path), "-", "메타를 읽지 못함", "-", "-", "-" });
                     continue;
                 }
                 var states = d.Events.Where(e => e.kind == "manual_save" && (long)e.value == meta.requestId).Select(e => e.text2);
-                rows.Add(new[] { "#" + meta.requestId.ToString("D4", Inv), Sec(meta.requestedAtMs), meta.memo, F(meta.coveredSec, 1), string.Join(" → ", states) });
+                string shot = m.ScreenshotPath != null ? Path.GetFileName(ShotFile(m.ScreenshotPath)) : meta.screenshot ?? "-";
+                rows.Add(new[] { "#" + meta.requestId.ToString("D4", Inv), Sec(meta.requestedAtMs), meta.memo, F(meta.coveredSec, 1), string.Join(" → ", states), shot });
             }
-            Table(sb, new[] { "요청", "시각", "메모", "담긴 초", "상태" }, rows);
+            Table(sb, new[] { "요청", "시각", "메모", "담긴 초", "상태", "스크린샷" }, rows);
         }
 
         private static void WriteScenes(StringBuilder sb, PerfSessionData d)

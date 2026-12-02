@@ -349,7 +349,7 @@ namespace HB.Perf.Editor
                 }
                 if (h.features != null)
                 {
-                    Row("기능", $"ATrace {h.features.androidTrace} · 스크린샷 {h.features.screenshot} · Census {h.features.census}");
+                    Row("기능", $"ATrace {h.features.androidTrace} · 스크린샷 {h.features.screenshot} · Census {h.features.census} · 원격 {h.features.remote ?? "-"}");
                     Row("기기 신호", $"발열 {h.features.thermal ?? "-"} · 발열 여유 {h.features.thermalHeadroom ?? "-"} · 메모리 {h.features.memorySignals ?? "-"} · 배터리 {h.features.battery ?? "-"}");
                 }
                 if (h.counters != null && h.counters.Length > 0)
@@ -663,7 +663,8 @@ namespace HB.Perf.Editor
                 case EventFilter.MemorySignals: return e.kind == "census" || e.kind == "census_skipped_busy" || e.kind == "signal_state" || e.kind == "low_memory";
                 case EventFilter.Recorder:
                     return e.kind == "drop_notice" || e.kind == "writer_lag" || e.kind == "storage_limit" || e.kind == "write_error" ||
-                           e.kind == "pause" || e.kind == "resume" || e.kind == "session_end" || e.kind == "previous_abnormal_exit" || e.kind == "api_wrong_thread";
+                           e.kind == "pause" || e.kind == "resume" || e.kind == "session_end" || e.kind == "previous_abnormal_exit" || e.kind == "api_wrong_thread" ||
+                           e.kind == "remote";
                 default: return true;
             }
         }

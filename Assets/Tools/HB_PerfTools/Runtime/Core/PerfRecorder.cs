@@ -101,6 +101,9 @@ namespace HB.Perf
         /// <summary>새 히치 그룹이 시작될 때 (groupId, frameIndex). 세션이 스크린샷을 예약하고 <see cref="SetScreenshotState"/>를 부른다.</summary>
         public Action<int, long> HitchGroupStarted;
 
+        /// <summary>수동 저장을 받을 때 (requestId, activeMs). 세션이 스크린샷을 예약하고 상태 글을 돌려준다 (수동 저장 메타 screenshot 칸).</summary>
+        public Func<int, double, string> ManualScreenshotRequested;
+
         /// <summary>기기 신호 마지막 값 — 1초 요약을 닫을 때 그대로 넣는다 (<see cref="PerfDeviceSignals"/>가 갱신).</summary>
         public DeviceSignalValues Signals = DeviceSignalValues.Unknown;
 
@@ -129,6 +132,10 @@ namespace HB.Perf
         public bool Paused => m_Paused;
         public bool Closed => m_Closed;
         public FrameSnapshot ManualSlot => m_ManualSlot;
+        /// <summary>마지막으로 받은 수동 저장 번호 (0 = 아직 없음). 다음 저장은 이 값 + 1.</summary>
+        public int LastManualRequestId => m_RequestId;
+        /// <summary>마지막으로 받은 수동 저장의 스크린샷 상태 (예약 콜백이 없으면 null).</summary>
+        public string LastManualScreenshot { get; private set; }
 
         /// <summary>세션 전체 누락 합계 (종류별 + 히치 청크 + 쓰기 지연). 종료 헤더에 쓴다.</summary>
         public long[] DropTotals
@@ -476,6 +483,8 @@ namespace HB.Perf
             m_ManualSlot.RequestId = id;
             m_ManualSlot.Memo = memo;
             m_ManualSlot.RequestedAtRawMs = raw;
+            LastManualScreenshot = ManualScreenshotRequested?.Invoke(id, nowActive);
+            m_ManualSlot.Screenshot = LastManualScreenshot;
             FillCommon(m_ManualSlot);
             m_Output.SubmitSnapshot(m_ManualSlot);
             m_PendingFlags |= PerfFrameFlags.SelfCostSnapshot;

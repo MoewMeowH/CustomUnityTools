@@ -61,6 +61,27 @@ namespace HB.Perf.Tests
         }
 
         [Test]
+        public void BuildCopy_RemoteOff_ForLiveBuild_KeepsOriginal()
+        {
+            PerfSettingsWindow.CreateSettingsAsset();
+            var original = AssetDatabase.LoadAssetAtPath<HBPerfSettings>(HBPerfSettings.EditorAssetPath);
+            var before = original.RemoteCommands;
+            original.RemoteCommands = RemoteCommandMode.AllBuilds;
+            try
+            {
+                Assert.IsTrue(PerfBuildProcessor.CreateBuildCopy(remoteOff: true));
+                var copy = AssetDatabase.LoadAssetAtPath<HBPerfSettings>(PerfBuildProcessor.TempAssetPath);
+                Assert.AreEqual(RemoteCommandMode.Off, copy.RemoteCommands, "출시(LIVE) 빌드 사본은 원격을 끔");
+                Assert.AreEqual(RemoteCommandMode.AllBuilds, original.RemoteCommands, "원본은 그대로");
+            }
+            finally
+            {
+                original.RemoteCommands = before;
+                PerfBuildProcessor.DeleteBuildCopy();
+            }
+        }
+
+        [Test]
         public void BuildCopy_NotCreatedWithoutOriginal()
         {
             if (!m_CreatedSettings) Assert.Ignore("이 프로젝트에 설정 원본이 이미 있음");
