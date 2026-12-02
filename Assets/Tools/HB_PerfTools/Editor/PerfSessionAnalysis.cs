@@ -199,6 +199,7 @@ namespace HB.Perf.Editor
                 case "session_end":
                 case "scope_unclosed":
                 case "api_wrong_thread":
+                case "remote":
                     return true;
                 default:
                     return false;
@@ -223,7 +224,8 @@ namespace HB.Perf.Editor
                 case "hlog": return I($"[{FirstWord(e.text2)}] {e.text}");
                 case "hitch_chunk": return I($"히치 그룹 {e.value:0} {e.text2} ({e.text})");
                 case "manual_save": return I($"수동 저장 {e.text2}{(e.value != 0 ? $" #{e.value:0}" : "")}: {e.text}");
-                case "screenshot": return I($"스크린샷 그룹 {e.value:0} {e.text2}");
+                case "screenshot": return e.text == "manual" ? I($"스크린샷 수동 저장 #{e.value:0} {e.text2}") : I($"스크린샷 그룹 {e.value:0} {e.text2}");
+                case "remote": return I($"원격 {e.text} {e.text2}{(e.value != 0 ? $" #{e.value:0}" : "")}");
                 case "drop_notice": return I($"누락 {e.value:0}건{(e.text != null ? " (" + e.text + ")" : "")}");
                 case "writer_lag": return I($"쓰기 지연으로 이벤트 {e.value:0}건 버림");
                 case "storage_limit": return I($"저장 한도 ({e.text ?? "큰 파일"}, {e.value / (1024 * 1024):0} MB)");

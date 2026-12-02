@@ -104,6 +104,18 @@ namespace HB.Perf
         private byte[] m_Rgb;
         private bool m_InBigWrite;
         private CensusFileBuilder m_CensusBuilder;
+        private PerfJsonWriter m_LogcatJson;
+
+        // 원격 명령 (PerfRemote) — 쓰기 스레드에서 부른다. 시작 전에 정한다
+        /// <summary>수동 저장 파일 결과 (requestId, "written" · "failed:…")</summary>
+        internal Action<int, string> ManualSaveWritten;
+        /// <summary>수동 저장 스크린샷 결과 (requestId, "written" · "skipped:…" · "failed:…")</summary>
+        internal Action<int, string> ManualScreenshotWritten;
+        /// <summary>인구 조사 파일 결과 (seq, "written" · "skipped:…" · "failed:…")</summary>
+        internal Action<int, string> CensusWritten;
+        /// <summary>null이 아니면 1초 요약마다 logcat(LogcatTag)에 {LogcatFields,"s":{요약}} 한 줄 (Android만)</summary>
+        internal string LogcatFields;
+        internal string LogcatTag;
 
         // 시험용 (internal)
         /// <summary>true를 돌려주면 그 쓰기에서 IOException을 던진다.</summary>
@@ -461,13 +473,17 @@ namespace HB.Perf
             }
         }
 
-        private static long DirectorySize(string dir)
+        /// <summary>세션 폴더 크기. 원격 메모리 스냅샷(memory/)은 세지 않는다 — 수백 MB라 세면 스냅샷 한 번에 이전 세션이 모두 지워진다
+        /// (스냅샷은 세션 폴더와 함께 Max Sessions로 지워진다).</summary>
+        internal static long DirectorySize(string dir)
         {
             long size = 0;
             try
             {
+                string memory = Path.Combine(dir, SessionSchema.MemorySnapshotFolder) + Path.DirectorySeparatorChar;
                 foreach (var f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
                 {
+                    if (f.StartsWith(memory, StringComparison.Ordinal)) continue;
                     try { size += new FileInfo(f).Length; }
                     catch (Exception) { }
                 }
@@ -637,6 +653,12 @@ namespace HB.Perf
                 }
             }
 
+            // logcat 줄(원격 토큰이 실리는 유일한 길)은 요약 파일 쓰기가 실패 · 꺼져도 나간다
+            if (LogcatFields != null)
+            {
+                for (int i = 0; i < batch.SummaryCount; i++) WriteLogcatSummary(ref batch.Summaries[i], batch.Dropped[i]);
+            }
+
             if (!IsDisabled(WriteKind.Events) && batch.EventCount > 0)
             {
                 try
@@ -732,6 +754,31 @@ namespace HB.Perf
 
         private static void AppendSummary(PerfJsonWriter j, ref SummaryData d, long[] dropped)
         {
+            AppendSummaryObject(j, ref d, dropped);
+            j.EndLine();
+        }
+
+        /// <summary>요약 줄을 logcat에도 쓴다 (원격 명령이 켜졌을 때). 토큰은 이 줄에만 실린다.</summary>
+        private void WriteLogcatSummary(ref SummaryData d, long[] dropped)
+        {
+            try
+            {
+                if (m_LogcatJson == null) m_LogcatJson = new PerfJsonWriter(2 * 1024);
+                var j = m_LogcatJson;
+                j.Clear();
+                j.BeginObject().RawJson(LogcatFields).Key("s");
+                AppendSummaryObject(j, ref d, dropped);
+                j.EndObject();
+                PerfLogcat.Info(LogcatTag, j.ToString());
+            }
+            catch (Exception)
+            {
+                // logcat 한 줄 실패는 녹화에 영향을 주지 않는다
+            }
+        }
+
+        private static void AppendSummaryObject(PerfJsonWriter j, ref SummaryData d, long[] dropped)
+        {
             j.BeginObject()
                 .Field("t", d.T)
                 .Field("endRaw", d.EndRawMs)
@@ -771,7 +818,7 @@ namespace HB.Perf
                 .Field("battery", g.Battery)
                 .Field("batteryStatus", g.BatteryStatus);
             AppendDropped(j, "dropped", dropped);
-            j.EndObject().EndLine();
+            j.EndObject();
         }
 
         /// <summary>0이 아닌 누락만 {kind: n}로.</summary>
@@ -872,7 +919,11 @@ namespace HB.Perf
             bool manual = kind == WriteKind.Manual;
             if (!BigWriteAllowed(kind, out string reason))
             {
-                if (manual) WriteWriterEvent(PerfEventKind.ManualSave, s.Memo, "failed:" + reason, s.RequestId);
+                if (manual)
+                {
+                    WriteWriterEvent(PerfEventKind.ManualSave, s.Memo, "failed:" + reason, s.RequestId);
+                    ManualSaveWritten?.Invoke(s.RequestId, "failed:" + reason);
+                }
                 else WriteWriterEvent(PerfEventKind.HitchChunk, null, "skipped:" + reason, s.GroupId);
                 return;
             }
@@ -912,7 +963,11 @@ namespace HB.Perf
                 m_InBigWrite = false;
                 ReplaceFile(tmp, path);
                 OnWriteSuccess(kind);
-                if (manual) WriteWriterEvent(PerfEventKind.ManualSave, s.Memo, "written", s.RequestId);
+                if (manual)
+                {
+                    WriteWriterEvent(PerfEventKind.ManualSave, s.Memo, "written", s.RequestId);
+                    ManualSaveWritten?.Invoke(s.RequestId, "written");
+                }
             }
             catch (Exception e)
             {
@@ -920,7 +975,11 @@ namespace HB.Perf
                 m_Json.Clear();
                 TryDelete(tmp);
                 OnWriteFailure(kind, e);
-                if (manual) WriteWriterEvent(PerfEventKind.ManualSave, s.Memo, "failed:" + e.GetType().Name, s.RequestId);
+                if (manual)
+                {
+                    WriteWriterEvent(PerfEventKind.ManualSave, s.Memo, "failed:" + e.GetType().Name, s.RequestId);
+                    ManualSaveWritten?.Invoke(s.RequestId, "failed:" + e.GetType().Name);
+                }
             }
         }
 
@@ -941,6 +1000,7 @@ namespace HB.Perf
             {
                 j.Field("requestId", s.RequestId);
                 j.Field("memo", s.Memo, PerfJsonWriter.MaxTextChars);
+                if (s.Screenshot != null) j.Field("screenshot", s.Screenshot);
                 j.Field("requestedAtMs", s.RequestedAtRawMs)
                     .Field("coveredSec", s.CoveredSeconds);
             }
@@ -994,16 +1054,19 @@ namespace HB.Perf
                 .EndObject().EndLine();
         }
 
-        /// <summary>RGBA32 → RGB24로 줄여 머리 + 원본을 hitches/&lt;groupId&gt;.rgb에 쓴다 (기기에서 인코딩하지 않음).</summary>
+        /// <summary>RGBA32 → RGB24로 줄여 머리 + 원본을 hitches/&lt;groupId&gt;.rgb(수동 저장은 manual/&lt;id&gt;.rgb)에 쓴다 (기기에서 인코딩하지 않음).</summary>
         private void WriteScreenshot(ScreenshotBuffer shot)
         {
+            // 이벤트 text: 히치는 null(1.0 형식 그대로), 수동 저장은 "manual"
+            string shotText = shot.Manual ? "manual" : null;
             if (!BigWriteAllowed(WriteKind.Screenshot, out string reason))
             {
-                WriteWriterEvent(PerfEventKind.Screenshot, null, "skipped:" + reason, shot.GroupId);
+                WriteWriterEvent(PerfEventKind.Screenshot, shotText, "skipped:" + reason, shot.GroupId);
+                if (shot.Manual) ManualScreenshotWritten?.Invoke(shot.GroupId, "skipped:" + reason);
                 return;
             }
 
-            string folder = Path.Combine(m_SessionDir, SessionSchema.HitchFolder);
+            string folder = Path.Combine(m_SessionDir, shot.Manual ? SessionSchema.ManualFolder : SessionSchema.HitchFolder);
             string path = Path.Combine(folder, shot.GroupId.ToString("D4") + SessionSchema.ScreenshotExtension);
             string tmp = path + SessionSchema.TempSuffix;
             try
@@ -1044,13 +1107,15 @@ namespace HB.Perf
                 }
                 ReplaceFile(tmp, path);
                 OnWriteSuccess(WriteKind.Screenshot);
-                WriteWriterEvent(PerfEventKind.Screenshot, null, "written", shot.GroupId);
+                WriteWriterEvent(PerfEventKind.Screenshot, shotText, "written", shot.GroupId);
+                if (shot.Manual) ManualScreenshotWritten?.Invoke(shot.GroupId, "written");
             }
             catch (Exception e)
             {
                 m_InBigWrite = false;
                 TryDelete(tmp);
                 OnWriteFailure(WriteKind.Screenshot, e);
+                if (shot.Manual) ManualScreenshotWritten?.Invoke(shot.GroupId, "failed:" + e.GetType().Name);
             }
         }
 
@@ -1060,6 +1125,7 @@ namespace HB.Perf
             if (!BigWriteAllowed(WriteKind.Census, out string reason))
             {
                 WriteWriterEvent(PerfEventKind.Census, r.Label, "skipped:" + reason, r.Seq);
+                CensusWritten?.Invoke(r.Seq, "skipped:" + reason);
                 return;
             }
 
@@ -1088,6 +1154,7 @@ namespace HB.Perf
                 m_InBigWrite = false;
                 ReplaceFile(tmp, path);
                 OnWriteSuccess(WriteKind.Census);
+                CensusWritten?.Invoke(r.Seq, "written");
             }
             catch (Exception e)
             {
@@ -1096,6 +1163,7 @@ namespace HB.Perf
                 TryDelete(tmp);
                 OnWriteFailure(WriteKind.Census, e);
                 WriteWriterEvent(PerfEventKind.Census, r.Label, "failed:" + e.GetType().Name, r.Seq);
+                CensusWritten?.Invoke(r.Seq, "failed:" + e.GetType().Name);
             }
         }
 

@@ -14,7 +14,8 @@ namespace HB.Perf.Editor
     /// <summary>
     /// 빌드 처리. 대상 빌드의 유효 심볼(플랫폼 + 활성 Build Profile)에 HB_PERF가 있을 때만 설정 원본을 임시 Resources 폴더에 복제해
     /// 빌드에 넣고, 빌드가 끝나면(성공 · 실패) 지운다. PlayerSettings(preloadedAssets)는 건드리지 않는다.
-    /// HB_PERF와 LIVE가 둘 다 있으면 경고 한 번 (빌드는 막지 않음). Development가 아닌 것만으로는 경고하지 않는다 (QA 릴리즈가 정상 사용).
+    /// HB_PERF와 LIVE가 둘 다 있으면 경고 한 번 (빌드는 막지 않음) + 빌드 사본의 원격 명령(RemoteCommands)을 끈다.
+    /// Development가 아닌 것만으로는 경고하지 않는다 (QA 릴리즈가 정상 사용).
     /// LIVE를 심볼로 표시하지 않는 팀은 경고가 뜨지 않는다.
     /// </summary>
 #if UNITY_AUTOSTATICS_CLEANUP_ANALYSIS_ENABLED || UNITY_6000_5_OR_NEWER
@@ -59,17 +60,21 @@ namespace HB.Perf.Editor
             if (decision.WarnLive)
             {
                 Debug.LogWarning($"[HBPerf] {PerfDefines.CoreDefine} is ON in a {PerfDefines.ReleaseDefine} build: the performance recorder is compiled into this build. " +
-                                 $"Remove {PerfDefines.CoreDefine} for release (HB_Build: leave it out of the LIVE DefineContainer entry).");
+                                 $"Remove {PerfDefines.CoreDefine} for release (HB_Build: leave it out of the LIVE DefineContainer entry). " +
+                                 "Remote commands are turned off in this build.");
             }
 
             if (!decision.IncludeSettings) return;
-            if (CreateBuildCopy()) ScheduleCleanupAfterBuild();
+            if (CreateBuildCopy(decision.WarnLive)) ScheduleCleanupAfterBuild();
         }
 
         public void OnPostprocessBuild(BuildReport report) => DeleteBuildCopy();
 
-        /// <summary>원본이 있으면 임시 Resources 사본을 만든다. 원본이 없으면 만들지 않는다 (플레이어는 코드 기본값).</summary>
-        internal static bool CreateBuildCopy()
+        /// <summary>
+        /// 원본이 있으면 임시 Resources 사본을 만든다. 원본이 없으면 만들지 않는다 (플레이어는 코드 기본값 — 원격은 Development 빌드만).
+        /// remoteOff면 사본의 RemoteCommands를 Off로 바꾼다 (출시 빌드에서 QA용 AllBuilds가 그대로 나가지 않게).
+        /// </summary>
+        internal static bool CreateBuildCopy(bool remoteOff = false)
         {
             if (AssetDatabase.LoadAssetAtPath<HBPerfSettings>(HBPerfSettings.EditorAssetPath) == null) return false;
             DeleteBuildCopy();
@@ -78,6 +83,13 @@ namespace HB.Perf.Editor
             {
                 Debug.LogWarning("[HBPerf] Failed to copy settings into the build. The player will use default settings.");
                 return false;
+            }
+            if (remoteOff)
+            {
+                var copy = AssetDatabase.LoadAssetAtPath<HBPerfSettings>(TempAssetPath);
+                copy.RemoteCommands = RemoteCommandMode.Off;
+                EditorUtility.SetDirty(copy);
+                AssetDatabase.SaveAssetIfDirty(copy);
             }
             return true;
         }

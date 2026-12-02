@@ -32,7 +32,7 @@ namespace HB.Perf
 #endif
     internal static class PerfSession
     {
-        public const string PackageVersion = "1.0.1";
+        public const string PackageVersion = "1.1.0";
         public const int StopJoinTimeoutMs = 1000;
 
         private static PerfSessionRuntime s_Current;
@@ -77,14 +77,14 @@ namespace HB.Perf
         /// 세션 시작 (메인 스레드). installHooks = PlayerLoop 단계 · 훅 GameObject · Unity 이벤트 구독.
         /// ownsSettings면 세션 종료 때 설정 객체를 Destroy한다 (에셋이 없어 만든 기본값).
         /// </summary>
-        internal static PerfSessionRuntime Start(HBPerfSettings settings, string root, bool installHooks, bool ownsSettings = false)
+        internal static PerfSessionRuntime Start(HBPerfSettings settings, string root, bool installHooks, bool ownsSettings = false, int remotePortForTest = -1)
         {
             Stop();
             s_MainThreadId = Thread.CurrentThread.ManagedThreadId;
             int generation = Interlocked.Increment(ref s_Generation);
             PerfScopes.BeginGeneration();
 
-            var runtime = new PerfSessionRuntime(settings, root, generation, installHooks, ownsSettings);
+            var runtime = new PerfSessionRuntime(settings, root, generation, installHooks, ownsSettings, remotePortForTest);
             s_Current = runtime;
             runtime.Begin();
             PerfBackendRegistry.Register(runtime.Backend);
@@ -106,6 +106,10 @@ namespace HB.Perf
 
         internal static PerfSessionRuntime StartForTest(HBPerfSettings settings, string outputRoot) =>
             Start(settings, outputRoot, Application.isPlaying);
+
+        /// <summary>시험용: 설정 · 빌드 종류와 상관없이 원격 명령을 연다 (port 0 = 빈 포트).</summary>
+        internal static PerfSessionRuntime StartWithRemoteForTest(HBPerfSettings settings, string outputRoot, int port = 0) =>
+            Start(settings, outputRoot, Application.isPlaying, false, port);
 
         internal static void StopForTest() => Stop();
 
@@ -257,6 +261,8 @@ namespace HB.Perf
         private readonly PlayerLoopSystem.UpdateFunction m_Step;
         private readonly Func<int> m_FrameIndexForCapture;
         private readonly int m_SdkInt;
+        private readonly PerfRemote m_Remote;
+        private readonly string m_RemoteStatus;
 
         private GameObject m_HookObject;
         private bool m_Subscribed;
@@ -265,7 +271,7 @@ namespace HB.Perf
         private int m_WrongThreadWarned;
         private string m_WrongThreadApi;
 
-        public PerfSessionRuntime(HBPerfSettings settings, string root, int generation, bool installHooks, bool ownsSettings)
+        public PerfSessionRuntime(HBPerfSettings settings, string root, int generation, bool installHooks, bool ownsSettings, int remotePortForTest = -1)
         {
             m_Settings = settings;
             m_Generation = generation;
@@ -278,17 +284,55 @@ namespace HB.Perf
             OpenRecorders();
             m_SignalSource = PerfDeviceSignals.CreateSource(m_SdkInt);
             string sessionName = SessionDiskWriter.NewSessionName(DateTime.Now);
-            m_Writer = new SessionDiskWriter(root, sessionName, BuildHeaderBody(sessionName), settings.MaxSessions,
-                (long)settings.MaxStorageMB * 1024 * 1024, m_Clock, m_Queue);
-            m_Recorder = new PerfRecorder(PerfRecorderConfig.From(settings), m_Writer, m_Queue, m_Clock);
-            m_FrameIndexForCapture = FrameIndexForCapture;
-            m_Screenshot = new PerfScreenshot(settings, m_Recorder, m_Writer, generation, m_FrameIndexForCapture);
-            m_Recorder.HitchGroupStarted = OnHitchGroupStarted;
-            m_Census = new PerfCensus(settings, m_Recorder, m_Clock, m_Writer);
-            m_Signals = new PerfDeviceSignals(m_SignalSource, m_Recorder);
-            Info = new PerfSessionInfo { Settings = settings, SessionDir = m_Writer.SessionDir, Generation = generation };
-            m_Backend = new PerfBackend(this);
-            m_Step = Tick;
+            m_RemoteStatus = remotePortForTest >= 0 ? null
+                : PerfRemote.StatusFor(settings, Application.isEditor, Debug.isDebugBuild, Application.platform == RuntimePlatform.Android);
+            if (m_RemoteStatus == null)
+            {
+                // 헤더에 상태를 적으려고 쓰기 준비 전에 연다 (PerfRemote는 세션 참조만 들고, 세션 폴더 · 녹화기는 명령을 받을 때 쓴다)
+                int port = remotePortForTest >= 0 ? remotePortForTest : settings.RemotePort;
+                try
+                {
+                    m_Remote = new PerfRemote(this, port);
+                    m_RemoteStatus = "enabled (127.0.0.1:" + m_Remote.Port + ", logcat tag " + PerfRemote.LogcatTag + ")";
+                }
+                catch (Exception e)
+                {
+                    // 포트를 쓰고 있는 등 — 녹화는 그대로 하고 원격만 끈다 (헤더 features.remote · 경고 한 줄)
+                    m_RemoteStatus = "failed (" + e.GetType().Name + ": " + e.Message + ")";
+                    Debug.LogWarning("[HBPerf] Remote commands not started: " + e.GetType().Name + ": " + e.Message);
+                }
+            }
+            try
+            {
+                m_Writer = new SessionDiskWriter(root, sessionName, BuildHeaderBody(sessionName), settings.MaxSessions,
+                    (long)settings.MaxStorageMB * 1024 * 1024, m_Clock, m_Queue);
+                m_Recorder = new PerfRecorder(PerfRecorderConfig.From(settings), m_Writer, m_Queue, m_Clock);
+                m_FrameIndexForCapture = FrameIndexForCapture;
+                m_Screenshot = new PerfScreenshot(settings, m_Recorder, m_Writer, generation, m_FrameIndexForCapture);
+                m_Recorder.HitchGroupStarted = OnHitchGroupStarted;
+                m_Census = new PerfCensus(settings, m_Recorder, m_Clock, m_Writer);
+                m_Signals = new PerfDeviceSignals(m_SignalSource, m_Recorder);
+                Info = new PerfSessionInfo { Settings = settings, SessionDir = m_Writer.SessionDir, Generation = generation };
+                m_Backend = new PerfBackend(this);
+                m_Step = Tick;
+
+                m_Recorder.ManualScreenshotRequested = m_Screenshot.TryScheduleManual;
+                if (m_Remote != null)
+                {
+                    m_Writer.ManualSaveWritten = m_Remote.OnManualSaveWritten;
+                    m_Writer.ManualScreenshotWritten = m_Remote.OnManualScreenshot;
+                    m_Writer.CensusWritten = m_Remote.OnCensusWritten;
+                    m_Writer.LogcatTag = PerfRemote.LogcatTag;
+                    m_Writer.LogcatFields = m_Remote.LogcatFields;
+                    m_Screenshot.ManualShotFailed = m_Remote.OnManualScreenshot;
+                }
+            }
+            catch
+            {
+                // 먼저 연 원격 소켓이 포트를 쥔 채 남지 않게
+                m_Remote?.Dispose();
+                throw;
+            }
         }
 
         public PerfSessionInfo Info { get; }
@@ -302,6 +346,7 @@ namespace HB.Perf
         public int Generation => m_Generation;
         public bool IsShutdown => m_Shutdown;
         public string SessionDir => m_Writer.SessionDir;
+        internal PerfRemote Remote => m_Remote;
 
         internal void Begin()
         {
@@ -331,6 +376,7 @@ namespace HB.Perf
             if (m_Shutdown) return;
             PerfAndroidTrace.RefreshEnabled();
             FlushWrongThreadWarning();
+            m_Remote?.Tick();
             if (m_Recorder.Paused) return;
 
             var s = new FrameSample { RawMs = m_Clock.RawNow() };
@@ -524,6 +570,15 @@ namespace HB.Perf
                 o = default;
             }
             double raw = m_Clock.RawNow();
+            try
+            {
+                m_Remote?.Dispose();
+            }
+            catch (Exception e)
+            {
+                // 녹화기 예외를 게임 코드로 던지지 않는다 — 나머지 종료(기록 마감 · 쓰기 스레드)는 이어 한다
+                Debug.LogWarning("[HBPerf] Remote commands did not close cleanly: " + e.GetType().Name + ": " + e.Message);
+            }
             m_Recorder.Close(raw, open);
             m_Shutdown = true;
 
@@ -649,6 +704,7 @@ namespace HB.Perf
             j.Field("memorySignals", m_SignalSource.MemoryStatusText);
             j.Field("battery", "enabled (SystemInfo)");
             j.Field("census", PerfCensus.StatusFor(m_Settings));
+            j.Field("remote", m_RemoteStatus);
             j.EndObject();
             j.EndObject();
 

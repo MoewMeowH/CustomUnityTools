@@ -423,7 +423,8 @@ namespace HB.Perf.Editor
                 case "resume":
                 case "session_end":
                 case "previous_abnormal_exit":
-                case "api_wrong_thread": return "r";
+                case "api_wrong_thread":
+                case "remote": return "r";
                 default: return "o";
             }
         }

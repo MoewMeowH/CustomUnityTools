@@ -2,6 +2,16 @@ using UnityEngine;
 
 namespace HB.Perf
 {
+    /// <summary>원격 명령 소켓을 여는 빌드.</summary>
+    public enum RemoteCommandMode
+    {
+        Off,
+        /// <summary>Development 빌드만 (QA 릴리즈 빌드에서는 열지 않음)</summary>
+        DevelopmentBuildsOnly,
+        /// <summary>QA 릴리즈 빌드에서도 연다</summary>
+        AllBuilds
+    }
+
     /// <summary>
     /// 녹화 설정. 원본은 소비 프로젝트 <see cref="EditorAssetPath"/> (Editor 폴더라 빌드에 안 들어감).
     /// HB_PERF가 켜진 빌드에서만 빌드 처리기가 임시 Resources 사본을 만들어 넣는다. 에셋이 없으면 코드 기본값.
@@ -52,6 +62,12 @@ namespace HB.Perf
         [Header("Storage")]
         public int MaxSessions = 20;
         public int MaxStorageMB = 200;
+
+        [Header("Remote (PC)")]
+        [Tooltip("PC(adb forward)에서 저장 · 인구 조사 · 메모리 스냅샷 명령을 받고, 1초 요약을 logcat에도 쓴다. Android 플레이어에서만 연다 (LIVE 빌드에서는 꺼짐)")]
+        public RemoteCommandMode RemoteCommands = RemoteCommandMode.DevelopmentBuildsOnly;
+        [Tooltip("기기 127.0.0.1 포트. Unity 에디터 · 플레이어 연결이 쓰는 34999는 피한다")]
+        public int RemotePort = 34990;
 
         /// <summary>
         /// 녹화 시작 때 한 번 읽는다 (메인 스레드). 에디터는 원본을, 플레이어는 Resources 사본을 읽고 없으면 코드 기본값.

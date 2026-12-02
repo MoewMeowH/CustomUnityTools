@@ -21,6 +21,9 @@ namespace HB.Perf
         public const string HitchFolder = "hitches";
         public const string ManualFolder = "manual";
         public const string CensusFolder = "census";
+        /// <summary>원격 snapshot 명령의 메모리 스냅샷 (memory/&lt;seq 4자리&gt;.snap, Memory Profiler 패키지로 연다)</summary>
+        public const string MemorySnapshotFolder = "memory";
+        public const string MemorySnapshotExtension = ".snap";
         public const string TempSuffix = ".tmp";
         public const string ScreenshotExtension = ".rgb";
 
@@ -64,7 +67,7 @@ namespace HB.Perf
             "mark", "scope_begin", "scope_end", "scope_unclosed", "scope_overflow", "scope_unmatched_end",
             "scene", "pause", "resume", "low_memory", "quality", "hlog", "hitch_chunk", "manual_save",
             "census", "census_skipped_busy", "signal_state", "drop_notice", "write_error", "storage_limit",
-            "writer_lag", "previous_abnormal_exit", "screenshot", "session_end", "api_wrong_thread"
+            "writer_lag", "previous_abnormal_exit", "screenshot", "session_end", "api_wrong_thread", "remote"
         };
 
         internal static int EventKindCount => s_KindNames.Length;
@@ -76,7 +79,7 @@ namespace HB.Perf
         Mark, ScopeBegin, ScopeEnd, ScopeUnclosed, ScopeOverflow, ScopeUnmatchedEnd,
         Scene, Pause, Resume, LowMemory, Quality, HLog, HitchChunk, ManualSave,
         Census, CensusSkippedBusy, SignalState, DropNotice, WriteError, StorageLimit,
-        WriterLag, PreviousAbnormalExit, Screenshot, SessionEnd, ApiWrongThread
+        WriterLag, PreviousAbnormalExit, Screenshot, SessionEnd, ApiWrongThread, Remote
     }
 
     /// <summary>프레임 표식. 녹화기 자체 비용(SelfCost*) · 복귀 첫 프레임은 히치 판정 · 중앙값에서 빠진다.</summary>

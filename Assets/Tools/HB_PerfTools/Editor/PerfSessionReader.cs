@@ -110,7 +110,7 @@ namespace HB.Perf.Editor
     [Serializable]
     internal sealed class PerfFeaturesRecord
     {
-        public string androidTrace, screenshot, thermal, thermalHeadroom, memorySignals, battery, census;
+        public string androidTrace, screenshot, thermal, thermalHeadroom, memorySignals, battery, census, remote;
         public bool asyncGpuReadback;
     }
 
@@ -198,6 +198,8 @@ namespace HB.Perf.Editor
         public string Path;
         /// <summary>첫 줄을 읽지 못하면 null</summary>
         public PerfSnapshotMetaRecord Meta;
+        /// <summary>수동 저장 스크린샷 manual/&lt;id&gt;.rgb, 없으면 null (히치는 <see cref="PerfHitchGroup.ScreenshotPath"/>)</summary>
+        public string ScreenshotPath;
     }
 
     /// <summary>일시정지 구간 (RawMs). Open이면 재개 기록 없이 끝나 End는 마지막으로 알 수 있는 시각.</summary>
@@ -450,7 +452,16 @@ namespace HB.Perf.Editor
             }
 
             foreach (string path in data.ManualFiles)
-                data.ManualSaves.Add(new PerfSnapshotEntry { Path = path, Meta = ReadSnapshotMeta(path, data.Warnings) });
+            {
+                // 스크린샷 이름은 리포트 · AI용 복사 글에 그대로 실리므로 런타임이 만드는 번호 이름일 때만 붙인다
+                string rgb = System.IO.Path.ChangeExtension(path, SessionSchema.ScreenshotExtension);
+                data.ManualSaves.Add(new PerfSnapshotEntry
+                {
+                    Path = path,
+                    Meta = ReadSnapshotMeta(path, data.Warnings),
+                    ScreenshotPath = GroupIdFromName(path) >= 0 && !System.IO.Path.GetFileNameWithoutExtension(path).Contains("_") && File.Exists(rgb) ? rgb : null
+                });
+            }
         }
 
         /// <summary>census 파일 목록 + census 이벤트(value = seq)로 라벨 · 시각을 붙인다. 이벤트가 없으면(누락) 그 파일만 바로 읽는다.</summary>

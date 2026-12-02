@@ -103,10 +103,13 @@ namespace HB.Perf.Editor
             }
         }
 
-        /// <summary>세션의 hitches/*.rgb 중 PNG가 없는 것을 옆에 PNG로 만든다 (메인 스레드). 만든 수를 돌려준다.</summary>
-        public static int ConvertSession(string sessionDir, List<string> warnings)
+        /// <summary>세션의 hitches/*.rgb · manual/*.rgb 중 PNG가 없는 것을 옆에 PNG로 만든다 (메인 스레드). 만든 수를 돌려준다.</summary>
+        public static int ConvertSession(string sessionDir, List<string> warnings) =>
+            ConvertFolder(Path.Combine(sessionDir, SessionSchema.HitchFolder), warnings) +
+            ConvertFolder(Path.Combine(sessionDir, SessionSchema.ManualFolder), warnings);
+
+        private static int ConvertFolder(string folder, List<string> warnings)
         {
-            string folder = Path.Combine(sessionDir, SessionSchema.HitchFolder);
             if (!Directory.Exists(folder)) return 0;
             int made = 0;
             foreach (string rgb in Directory.GetFiles(folder, "*" + SessionSchema.ScreenshotExtension))

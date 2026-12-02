@@ -10,7 +10,8 @@ namespace HB.Perf
     /// 히치 스크린샷 (메인 스레드). 한 번에 한 건: Idle → Scheduled → ReadingBack → Writing → Idle.
     /// 히치 감지 프레임에 예약 → 프레임 끝(WaitForEndOfFrame)에서 화면 크기 임시 RT로 캡처 → 긴 변 480px 축소 RT로 Blit →
     /// AsyncGPUReadback(RGBA32, 동기 읽기 없음) → 콜백에서 미리 만든 버퍼로 복사 → 쓰기 스레드 (기기에서 인코딩하지 않음).
-    /// 캡처한 것은 "히치 감지 직후 프레임"이다.
+    /// 캡처한 것은 "히치 감지 직후 프레임"이다. 수동 저장(SaveNow)도 같은 길로 한 장 찍는다 (쿨다운 · 세션 상한 공유) —
+    /// 그때는 "저장을 받은 프레임"이고 manual/&lt;id&gt;.rgb에 쓴다.
     /// </summary>
     internal sealed class PerfScreenshot : IDisposable
     {
@@ -37,10 +38,16 @@ namespace HB.Perf
         private State m_State;
         private RenderTexture m_Small;
         private int m_GroupId;
+        private bool m_Manual;
         private int m_Taken;
         private double m_LastScheduledActive = double.NegativeInfinity;
         private int m_PendingWidth, m_PendingHeight;
         private bool m_Disposed;
+
+        public const string StateScheduled = "scheduled";
+
+        /// <summary>수동 저장 스크린샷이 파일까지 가지 못하고 끝났을 때 (requestId, 이유). 메인 스레드.</summary>
+        public Action<int, string> ManualShotFailed;
 
         public PerfScreenshot(HBPerfSettings settings, PerfRecorder recorder, IRecorderOutput output, int generation, Func<int> currentFrameIndex)
         {
@@ -64,7 +71,12 @@ namespace HB.Perf
             !settings.CaptureHitchScreenshot ? "disabled (settings)" : SystemInfo.supportsAsyncGPUReadback ? "enabled" : "unsupported (no AsyncGPUReadback)";
 
         /// <summary>히치 그룹 시작 프레임에서 부른다. 히치 메타 screenshot 칸에 들어갈 상태를 돌려준다.</summary>
-        public string TrySchedule(int groupId, double activeMs)
+        public string TrySchedule(int groupId, double activeMs) => Schedule(groupId, false, activeMs);
+
+        /// <summary>수동 저장을 받은 프레임에서 부른다. 수동 저장 메타 screenshot 칸에 들어갈 상태를 돌려준다.</summary>
+        public string TryScheduleManual(int requestId, double activeMs) => Schedule(requestId, true, activeMs);
+
+        private string Schedule(int id, bool manual, double activeMs)
         {
             if (!m_Enabled) return "disabled";
             if (!Supported) return "unsupported";
@@ -74,9 +86,10 @@ namespace HB.Perf
             if (activeMs - m_LastScheduledActive < m_CooldownMs) return "skipped(cooldown)";
 
             m_State = State.Scheduled;
-            m_GroupId = groupId;
+            m_GroupId = id;
+            m_Manual = manual;
             m_LastScheduledActive = activeMs;
-            return "scheduled";
+            return StateScheduled;
         }
 
         /// <summary>프레임 끝 (훅 코루틴). 예약이 있으면 캡처한다.</summary>
@@ -97,9 +110,10 @@ namespace HB.Perf
                 ScreenCapture.CaptureScreenshotIntoRenderTexture(full);
                 Graphics.Blit(full, m_Small);
             }
-            catch (Exception)
+            catch (Exception e)
             {
                 m_State = State.Idle;
+                NotifyFailed("capture:" + e.GetType().Name);
                 return;
             }
             finally
@@ -114,7 +128,7 @@ namespace HB.Perf
             AsyncGPUReadback.Request(m_Small, 0, TextureFormat.RGBA32, m_OnReadback);
             sw.Stop();
 
-            m_Recorder.SetCaptureResult(m_GroupId, m_CurrentFrameIndex(), (float)sw.Elapsed.TotalMilliseconds);
+            if (!m_Manual) m_Recorder.SetCaptureResult(m_GroupId, m_CurrentFrameIndex(), (float)sw.Elapsed.TotalMilliseconds);
             m_Recorder.AddPendingFlags(PerfFrameFlags.SelfCostScreenshot);
         }
 
@@ -143,6 +157,7 @@ namespace HB.Perf
             if (request.hasError || !m_Buffer.TryRent())
             {
                 m_State = State.Idle;
+                NotifyFailed(request.hasError ? "readback_error" : "buffer_busy");
                 return;
             }
 
@@ -152,15 +167,22 @@ namespace HB.Perf
             {
                 m_Buffer.Release();
                 m_State = State.Idle;
+                NotifyFailed("readback_short");
                 return;
             }
             NativeArray<byte>.Copy(data, 0, m_Buffer.Rgba, 0, bytes);
             m_Buffer.Width = m_PendingWidth;
             m_Buffer.Height = m_PendingHeight;
             m_Buffer.GroupId = m_GroupId;
+            m_Buffer.Manual = m_Manual;
             m_Buffer.UvStartsAtTop = SystemInfo.graphicsUVStartsAtTop;
             m_State = State.Writing;
             m_Output.SubmitScreenshot(m_Buffer);
+        }
+
+        private void NotifyFailed(string reason)
+        {
+            if (m_Manual) ManualShotFailed?.Invoke(m_GroupId, "failed:" + reason);
         }
 
         private void ReleaseSmall()
