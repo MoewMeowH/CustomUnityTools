@@ -18,7 +18,7 @@ disable-model-invocation: true
 
 **API 리뷰** (기본): 2-2 ~ 2-4와 4만 바뀐다.
 - 2-1은 같다 (지휘자 검토를 먼저 작업 로그에 저장).
-- 2-2 대신: `subagent_in/`에 복사하지 않는다 (direction 제외 — 아래). `run_mode("sub_*", input, context, reason)` — input = 위임 메시지의 대상 설명 · 변경 의도 · 제약(사용자 결정 원문) — 검증 결과 · 결론 · 요청/계획서 원문은 넣지 않는다(CLAUDE.md "독립성"). context = diff 파일(변경이면 첫 항목, CLAUDE.md "diff는 파일로") + 대상 파일 (범위 = 검토의 중심). `sub_self` · `sub_perf` · `sub_security`는 서버가 저장소 추적 파일 사본을 작업 폴더에 깔고 에이전트가 Glob · Grep으로 정의 · 호출부 · 설정 · 시험을 직접 찾는다 — 지휘자 지시 · 규칙 · 계획서는 사본에서 빠지므로 그런 파일을 고친 변경이면 그 파일도 context로 넘긴다 (빠지면 결과 끝에 `(사본에서 뺀 변경 파일: …)`이 붙는다). 결과 끝에 `(저장소 사본 없음: …)`이 붙으면 고른 파일만 본 것이니 종합에서 알리고, 그때는 판단에 필요한 파일을 context에 넉넉히 넣어 다시 부를지 정한다. `sub_direction`은 context 파일만 받는다. 읽은 내용은 Anthropic으로 나가므로 비밀이 든 파일은 context에 넣지 않는다. 너의 의견 · 의심 지점은 넣지 않는다. 지침 파일은 서버가 시스템 프롬프트에 붙인다.
+- 2-2 대신: `subagent_in/`에 복사하지 않는다 (direction 제외 — 아래). `run_mode("sub_*", input, context, reason)` — input = 위임 메시지의 대상 설명 · 변경 의도 · 제약(사용자 결정 원문) — 검증 결과 · 결론 · 요청/계획서 원문은 넣지 않는다(CLAUDE.md "독립성"). context = diff 파일(변경이면 첫 항목, CLAUDE.md "diff는 파일로") + 대상 파일 (범위 = 검토의 중심). `sub_self` · `sub_perf` · `sub_security`는 서버가 저장소 추적 파일 사본을 작업 폴더에 깔고 에이전트가 Glob · Grep으로 정의 · 호출부 · 설정 · 시험을 직접 찾는다 — 지휘자 지시 · 규칙 · 계획서는 사본에서 빠지므로 그런 파일을 고친 변경이면 그 파일도 context로 넘긴다 (빠지면 결과 끝에 `(사본에서 뺀 변경 파일: …)`이 붙는다). 결과 끝에 `(저장소 사본 없음: …)`이 붙으면 고른 파일만 본 것이니 종합에서 알리고, 그때는 판단에 필요한 파일을 context에 넉넉히 넣어 다시 부를지 정한다. `sub_direction`은 context 파일만 받는다. 읽은 내용은 외부(Codex — OpenAI, 한도 소진 대체 때는 Anthropic)로 나가므로 비밀이 든 파일은 context에 넣지 않는다. 너의 의견 · 의심 지점은 넣지 않는다. 지침 파일은 서버가 시스템 프롬프트에 붙인다.
 - 2-3: 서브에이전트를 부르지 않는다. 결과가 **`[실패] Quota`**(Codex 한도와 대체 Claude 크레딧이 모두 소진 — 서버가 최근 1시간 안에 Quota였으면 호출 없이 바로 돌려줌)면 **묻지 않고** 같은 대상 · 같은 위임 내용으로 서브에이전트 본 절차로 다시 한다: 2-1 지휘자 검토는 이미 저장했으니 고치지 않고, 2-2 입력 복사(`subagent_in/` · SHA-256 확인 · `_SUBAGENT_MISTAKES.md`)부터 2-4까지 한 뒤 4는 `selfReview`로 기록한다. 결과 보고 · 작업 로그에 "한도 소진으로 서브에이전트 사용"을 적는다. 결과 끝에 대체 실행 줄이 붙었으면(Claude로 대신함) 종합에서 알린다. 그 밖의 `[실패]`는 한 줄로 알리고 서브에이전트로 다시 할지 사용자에게 묻는다.
 - 2-4: 결과 형식 검사는 같다. `## 읽은 파일`은 작업 폴더 기준 상대 경로다 (절대 경로 · `..`가 있으면 멈춤 — 작업 폴더는 실행 뒤 지워져 대조할 수 없다). `[경고] claude-cli 도구 사용 N건이 거절됨`이 붙으면 종합에서 알린다.
 - 4: `record_verdicts`에 `selfReview` 대신 run_mode 결과의 **runId** (지적은 `steps: [1]`). 나머지 규칙 같음.
@@ -71,21 +71,29 @@ disable-model-invocation: true
    - 보류·사용자 판정 뒤집기는 받은 runId로 같은 `findingKey`를 다시 쓴다 (`selfReview` 없이).
 5. 바로 고칠 수 있는 항목을 묻고, 승인하면 수정한다.
 
+## 리뷰 고르기 (지휘자가 사용자에게 물을 때)
+
+* 선택지: `/self-review`(지휘자 + API 리뷰어(Codex 구독), 저장소 사본에서 직접 찾음) · `/self-review sub`(서브에이전트가 저장소 추적 사본에서 직접 찾음 — 구독 사용량) · `/cross-review`(+ 외부 `review_main`, 중요한 변경은 `/cross-review high` = `review_high`) · 리뷰 없음. 변경 성격(단순 이동·이름 변경·문서·테스트만 / 비용 계산·보안·직렬화·스레딩 같은 위험 영역)을 한 줄로 보이고 추천을 붙인다.
+* 중요도에 따른 추천: 작은 · 한곳 변경은 `/self-review`, 여러 파일 · 프로젝트에 걸치거나 호출부 · 설정까지 따라가야 하는 변경(구조 · 상태 · 경로 · 설정 해석)은 `/self-review sub`, 위험 영역 · 되돌리기 어려운 변경은 `/cross-review`.
+* 사용자가 직접 짠 코드(`/work-order human` 방향서 = `구현: 사용자` 계획서): 결함 리뷰는 위와 같이 고르고(지시서는 넣지 않음), 요구 사항 대조는 `/self-review trace <지시서>`로 따로 제안한다. 며칠 지난 작업의 `/cross-review`는 reason에 `[plan:<계획서 파일>]`.
+
 ## 서브에이전트 공통 규칙
 
 서브에이전트(Claude Code `Agent`)를 부르는 모든 경우(이 명령 · `/cross-review` · `/mode` perf_* · research · `/preflight`)에 적용한다.
 
 * 정의: `.claude/agents/`
   * 검토형(Opus, `subagent_in/` 격리 · 같은 출력 형식): `self-reviewer`(코드 리뷰 — `/self-review` · `/cross-review` 2단계), `perf-reviewer`(성능 — `/mode` perf_* ownReview · `/self-review perf`), `security-reviewer`(보안 — `/self-review security` · 보안 영역 `/cross-review`는 사용자에게 묻고 self-reviewer와 함께), `direction-reviewer`(요청 원문 대 계획서 방향 — 계획서를 쓴 뒤 승인 전에 `/self-review direction`을 **제안만**).
-  * 검토형은 기본이 API 리뷰(모드 `sub_self` · `sub_perf` · `sub_security` · `sub_direction` — Codex 구독, 한도 소진이면 Claude API, 위 "API 리뷰"). 서브에이전트는 `/self-review sub …`로 고르거나 `[실패] Quota` 때, `/cross-review` main에서 쓴다.
+  * 검토형은 기본이 API 리뷰(모드 `sub_self` · `sub_perf` · `sub_security` · `sub_direction` — Codex 구독, 한도 소진이면 Claude API, 위 "API 리뷰"). 서브에이전트는 `/self-review sub …`로 고르거나 `[실패] Quota` 때, `/cross-review`(main · high)에서 쓴다.
   * 수집형: `web-searcher`(Sonnet, WebSearch · WebFetch만 — research 2단계 · crash 사전 조사 검색), `evidence-collector`(Opus, `/preflight` P4 근거 수집 · `/self-review trace` 지시서 대조).
   * 모델: 맥락 편향 없이 봐야 하는 자리는 `opus`, 지휘자 컨텍스트 보호·반복 작업(조사·수집·추출)은 `sonnet`.
   * 정의 파일에는 `tools` 허용 목록이 반드시 있어야 한다 (생략하면 MCP 도구까지 상속 → `run_mode`를 부를 수 있음). `python -I .claude/scripts/check_agents.py`로 검사한다. `permissionMode` bypass 계열 금지.
 * 입력: 대상 파일을 `subagent_in/<날짜>_<주제>/`에 **명령으로 복사**하고 SHA-256을 확인한 뒤 그 경로만 넘긴다. 리뷰 대상이 변경이면 diff 파일(CLAUDE.md "diff는 파일로")도 함께 복사한다. 리뷰 지침이 필요하면 `REVIEW_GUIDELINES.md`도 복사한다 (`omitClaudeMd`라 CLAUDE.md·지침이 자동으로 들어가지 않음).
   * 검토형(self · perf · security)은 대상 파일을 고르는 대신 저장소 추적 사본 `repo/`를 준다 (`subagent_copy_tracked.py`, 위 2-2 — diff + 직접 찾기). direction은 그대로 요청 원문 · 계획서만.
+  * diff가 크면(대략 1,500줄 넘게) `/self-review sub`에서는 처음부터 범위를 나눠(예: Runtime / Editor) diff 파일을 범위마다 만들고, 같은 `repo/` 사본으로 서브에이전트를 범위마다 따로 부른다 — 판정(`record_verdicts` `selfReview`)도 실행마다 따로. `/cross-review`는 H4가 같은 서브에이전트를 두 번 이어 붙이는 것을 막으므로 나누지 않는다.
   * 읽기 차단 훅(`.claude/scripts/subagent_read_guard.py`)이 `subagent_in/` 밖을 막는다. 이전 리뷰·작업 로그·호출 기록을 넣지 않는다.
   * `CLAUDE.md`가 검토 대상이면 `CLAUDE.md.txt`처럼 이름을 바꿔 복사한다 (그대로 두면 지휘자 규칙이 서브에이전트에 자동으로 실린다 — H6이 막음). 링크가 아니라 내용을 복사한다. 부르기 전에 복사를 끝내고, 서브에이전트가 도는 동안에는 `subagent_in/`에 복사하지 않는다 (H6은 부르는 순간만 본다).
   * 그 서브에이전트의 `.claude/mistakes/<이름>.md`에 항목(주석 밖 `- ` 줄)이 있으면 `_SUBAGENT_MISTAKES.md`로 함께 복사한다 (검토 대상인 프로젝트 `MISTAKES.md`와 겹치지 않는 이름). web-searcher는 파일을 못 읽으므로 주석 밖 `- ` 줄만 위임 메시지 끝 `## 자주 하는 실수` 절로 붙인다 (`/record-rules` "실수 기록").
+  * 훅 H6이 부르는 순간 본다: 검토형(self · perf · security)은 위임 메시지에 실제 `subagent_in/<폴더>`와 그 안의 `REVIEW_GUIDELINES.md`, 실수 목록에 항목이 있는 서브에이전트는 `_SUBAGENT_MISTAKES.md`. web-searcher 위임 메시지와 SendMessage 글(받는 쪽을 몰라 늘)의 비밀 값 · 사용자 폴더 경로도 막는다.
   * 위임 메시지에는 대상·의도·제약만 쓴다. 너의 결론·의심 지점·검증 결과는 넣지 않는다 (CLAUDE.md "input — 독립성").
   * `subagent_in/`은 프로젝트마다 `.gitignore`에 등록한다. 끝나면 지운다.
-* 결과가 정해진 형식을 어겼거나, 중단됐거나, `## 읽은 파일`에 폴더 밖 경로가 있으면 그 단계에서 멈추고 사용자에게 알린다. 다시 부르거나 대신 쓸지는 사용자가 정한다.
+* 결과가 정해진 형식을 어겼거나, 중단됐거나, `## 읽은 파일`에 폴더 밖 경로가 있으면 그 단계에서 멈추고 사용자에게 알린다. 다시 부르거나 대신 쓸지는 사용자가 정한다. 턴 한도에 걸린 중단이면 추천 선택지는 '범위를 나눠 다시 부르기'(`/self-review sub`)다.

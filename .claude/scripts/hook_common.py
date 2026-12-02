@@ -6,6 +6,7 @@
 따옴표 짝 · 주석 · heredoc 경계는 한 해석기(_Lexer)가 셸과 같게 맞춘다: bash $'…' · 낱말 시작의 # · 따옴표 안의 << ·
 PowerShell 굽은 따옴표를 몰라 뒤 명령이 따옴표 안으로 숨던 빈틈 (실측 exit 0).
 """
+import datetime
 import json
 import os
 import re
@@ -364,8 +365,61 @@ def brace_var_end(s: str, i: int) -> int:
 
 def join_continuations(cmd: str, shell: str) -> str:
     """줄 이음(bash \\ · PowerShell 백틱 + 줄바꿈)을 공백으로 — 명령 이름과 옵션이 다른 줄에 있어도 한 줄로 찾게
-    (/self-review security 625b223591 C3: `rm \\⏎ -rf` · `Remove-Item x `⏎ -Recurse`가 거친 탐지를 피했다)."""
-    return re.sub(r'\\\r?\n' if shell == BASH else r'`\r?\n', ' ', cmd)
+    (/self-review security 625b223591 C3: `rm \\⏎ -rf` · `Remove-Item x `⏎ -Recurse`가 거친 탐지를 피했다).
+    따옴표 밖 주석(낱말 시작의 # · PowerShell <# #>) 안의 줄 끝 \\ · 백틱은 잇지 않는다 — 두 셸 모두 주석은 줄 끝에서 끝난다.
+    이어 붙이면 `# \\⏎rm -rf x`의 rm(실제로 실행됨)이 주석 속으로 숨었다 (셸 퍼징이 찾음).
+    따옴표 안은 작은따옴표여도 잇는다 — iex '…' · bash -c '…'처럼 문자열이 코드로 실행되면 그 안의 줄 이음이 이어진다 (셸 퍼징이 찾음)."""
+    esc = '\\' if shell == BASH else '`'
+    out: list[str] = []
+    i, n = 0, len(cmd)
+    quote = None
+    comment = block = False
+    while i < n:
+        c = cmd[i]
+        if comment:
+            comment = c != '\n'
+            out.append(c)
+            i += 1
+        elif block:
+            if cmd.startswith('#>', i):
+                block = False
+                out.append('#>')
+                i += 2
+            else:
+                out.append(c)
+                i += 1
+        elif quote == "'":
+            # 작은따옴표 안의 \ · 백틱은 이스케이프가 아니다 ('\' 는 닫힌 문자열 — 리뷰 f17e01ce58 C1). 줄 이음만 공백으로
+            # (문자열이 bash -c · iex로 코드가 되면 그 안의 줄 이음이 이어진다)
+            nl = 0 if c != esc else 2 if cmd.startswith('\n', i + 1) else 3 if cmd.startswith('\r\n', i + 1) else 0
+            if nl:
+                out.append(' ')
+                i += nl
+                continue
+            quote = None if c == "'" else quote
+            out.append(c)
+            i += 1
+        elif c == esc and i + 1 < n:
+            nl = 2 if cmd[i + 1] == '\n' else 3 if cmd.startswith('\r\n', i + 1) else 0
+            out.append(' ' if nl else cmd[i:i + 2])  # 줄 이음은 공백, 그 밖의 이스케이프는 두 글자 그대로
+            i += nl or 2
+        elif quote:
+            quote = None if c == quote else quote
+            out.append(c)
+            i += 1
+        else:
+            if c in ('"', "'"):
+                quote = c
+            elif shell != BASH and cmd.startswith('<#', i):
+                block = True
+                out.append('<#')
+                i += 2
+                continue
+            elif c == '#' and (i == 0 or cmd[i - 1] in ' \t\r\n;&|()'):
+                comment = True
+            out.append(c)
+            i += 1
+    return ''.join(out)
 
 
 def lex(cmd: str, shell: str) -> Lexed:
@@ -401,6 +455,94 @@ def has_substitution(stripped: str, inner: list[str], shell: str) -> bool:
 # 따옴표 밖 '&'는 bash에서 붙여 써도 제어 연산자다 (ls&rm … — 실측). 리다이렉트 &> · >& · <& · |&만 뺀다 (/self-review security C1)
 CHAIN = re.compile(r'&&|\|\||;|\||\n|(?<![<>&|])&(?![&>])')
 CD = re.compile(r'(?:^|[\s;&|(])(?:cd|chdir|Set-Location|sl|pushd|Push-Location|popd|Pop-Location)(?:\s|$)', re.IGNORECASE)
+
+
+def segments(cmd: str, shell: str) -> list[tuple[str, int]]:
+    """따옴표 · 주석 밖의 묶음 기호(&& || ; | 줄바꿈, Bash &)로 나눈 (조각, 조각 시작의 Bash 괄호 깊이) 목록. 따옴표는 원문 그대로 남긴다."""
+    out: list[tuple[str, int]] = []
+    buf: list[str] = []
+    depth = start = 0
+    esc = '\\' if shell == BASH else '`'
+    sq, dq = ("'", '"') if shell == BASH else (PS_SQ, PS_DQ)
+    breaks = (' ', '\t', '(') if shell == BASH else (' ', '\t', '(', '{', ',')  # 이 뒤의 #가 주석 (Bash ${#x}는 글자)
+    i, n = 0, len(cmd)
+
+    def flush() -> None:
+        out.append((''.join(buf), start))
+        buf.clear()
+
+    while i < n:
+        c = cmd[i]
+        if c == esc and i + 1 < n:
+            buf.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if c in sq:
+            j = i + 1
+            while j < n:
+                if cmd[j] in sq:
+                    if shell != BASH and j + 1 < n and cmd[j + 1] in sq:
+                        j += 2
+                        continue
+                    break
+                j += 1
+            buf.append(cmd[i:j + 1])
+            i = j + 1
+            continue
+        if c in dq:
+            j = i + 1
+            while j < n and cmd[j] not in dq:
+                j += 2 if cmd[j] == esc else 1
+            buf.append(cmd[i:j + 1])
+            i = j + 1
+            continue
+        word_start = not buf or buf[-1][-1:] in breaks or not ''.join(buf).strip()
+        if c == '#' and word_start:
+            end = cmd.find('\n', i)
+            i = n if end < 0 else end
+            continue
+        if shell != BASH and cmd.startswith('<#', i):
+            end = cmd.find('#>', i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        two = cmd[i:i + 2]
+        if two in ('&&', '||'):
+            flush()
+            start = depth
+            i += 2
+            continue
+        if c in ';\n' or (c == '|' and not (i > 0 and cmd[i - 1] == '>')) or \
+                (shell == BASH and c == '&' and not (i > 0 and cmd[i - 1] in '<>') and cmd[i + 1:i + 2] != '>'):
+            flush()
+            start = depth
+            i += 1
+            continue
+        if shell == BASH and c == '(':
+            depth += 1
+            if not ''.join(buf).strip():
+                start = depth  # 조각 맨 앞의 ( 는 이 조각이 서브셸 안이라는 뜻
+        elif shell == BASH and c == ')':
+            depth = max(0, depth - 1)
+        buf.append(c)
+        i += 1
+    flush()
+    return out
+
+
+def chain_pieces(cmd: str, stripped: str, shell: str) -> list[tuple[list[str], list[str]]] | None:
+    """묶음(&& || ; | 줄바꿈)의 조각마다 (보이는 글 토큰, 원문 토큰). 조각의 종류는 보이는 글(scan — 따옴표를 셸과 같게 읽음)로 정하고
+    경로 같은 값은 원문 토큰에서 꺼낸다. 두 쪽의 조각 수 · 명령 이름이 다르면 따옴표를 다르게 읽은 것이라($'\'' 등으로 숨긴 명령) None."""
+    def trim(s: str) -> str:
+        return s.lstrip('({&. \t\r\n').rstrip(') \t\r\n')
+
+    def name(tok: str) -> str:
+        return re.sub(r'(?i)\.exe$', '', tok.replace('\\', '/').rsplit('/', 1)[-1]).lower()
+
+    vis = [tokenize(t, shell) for t in (trim(p) for p in CHAIN.split(stripped)) if t]
+    raw = [tokenize(t, shell) for t in (trim(seg) for seg, _ in segments(cmd, shell)) if t]
+    if len(vis) != len(raw) or any(not v or not r or name(v[0]) != name(r[0]) for v, r in zip(vis, raw)):
+        return None
+    return list(zip(vis, raw))
 
 
 def tokenize(cmd: str, shell: str) -> list[str]:
@@ -485,11 +627,14 @@ NESTED = re.compile(r'[(){}`]')
 READERS = {'grep', 'egrep', 'fgrep', 'rg', 'select-string', 'sls', 'echo', 'printf', 'write-output', 'write-host'}
 # git 읽기 명령도 설정(.git/config의 fsmonitor · diff.external · textconv 등)에 적힌 명령을 실행할 수 있다 — 같은 묶음에 쓰기가 있으면 막는다 (같은 C4)
 GIT_READERS = {'log', 'show', 'diff', 'status'}
+# 본문을 실행하지도 쓰지도 않는 조각 — 'cd 폴더 && cat >> 로그 <<EOF'가 데이터 전용에서 빠지던 오탐 (2026-11-07 집계).
+# 하위 폴더 cd 자체는 H7이 막는다.
+NEUTRAL = {'cd', 'chdir', 'set-location', 'sl', 'pushd', 'push-location', 'popd', 'pop-location', 'mkdir', 'md'}
 
 
 def data_only(stripped: str, inner: list[str], shell: str, readers: bool = False) -> bool:
     """묶음의 모든 조각(명령 치환 안 포함)이 본문을 실행하지 않는 명령이면 True: cat · tee · git commit ·
-    PowerShell Set-Content · Add-Content · Out-File · 변수 대입($m = @'…'@) · here-string 자리표만 있는 조각.
+    PowerShell Set-Content · Add-Content · Out-File · 변수 대입($m = @'…'@) · here-string 자리표만 있는 조각 (cd류 · mkdir 조각은 중립).
     readers면 읽기 명령(grep · rg · Select-String · echo · git log 등)도 받는다 — 따옴표 문자열 검사용.
     단 파일을 쓰는 조각(리다이렉트 · tee · Set-Content 등 · 대입 · git --output)과 git commit · git 읽기 명령이 한 묶음에 있으면 False.
     stripped · inner는 strip_bodies 뒤 scan 결과."""
@@ -516,6 +661,8 @@ def data_only(stripped: str, inner: list[str], shell: str, readers: bool = False
             name = re.sub(r'(?i)\.exe$', '', toks[0]).lower()
             while name == 'git' and len(toks) > 2 and toks[1] == '-C':  # git -C <경로> commit — 저장소 위치만 바꾼다 (-c 설정은 그대로 막힘)
                 toks = [toks[0]] + toks[3:]
+            if name in NEUTRAL:
+                continue
             if name == 'git' and len(toks) > 1 and toks[1] == 'commit':
                 commits = True
             elif name in DATA_RECEIVERS:
@@ -541,3 +688,65 @@ def same_or_inside(child: str, parent: str) -> bool:
     c = os.path.normcase(os.path.abspath(child)).rstrip('\\/')
     p = os.path.normcase(os.path.abspath(parent)).rstrip('\\/')
     return c == p or c.startswith(p + os.sep)
+
+
+def state_dir() -> str:
+    """경고 기록 · 훅 상태 파일 폴더. 시험은 HB_ORCH_HOOK_STATE_DIR로 바꾼다."""
+    return os.environ.get('HB_ORCH_HOOK_STATE_DIR') or os.path.join(
+        os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'HB_Orchestration')
+
+
+def log_warning(hook: str, kind: str, detail: str) -> None:
+    """경고 훅이 낸 경고를 hook_warnings.jsonl에 한 줄씩 남긴다 — 막기로 올리기 전에 종류별 오탐을 센다.
+    기록 실패는 넘긴다 (경고 훅은 막지 않는다)."""
+    try:
+        os.makedirs(state_dir(), exist_ok=True)
+        row = {'time': datetime.datetime.now().astimezone().isoformat(timespec='seconds'), 'hook': hook, 'kind': kind,
+               'project': os.path.basename((os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd()).rstrip('\\/')), 'detail': detail[:500]}
+        with open(os.path.join(state_dir(), 'hook_warnings.jsonl'), 'a', encoding='utf-8') as f:
+            f.write(json.dumps(row, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
+def warn(hook: str, kind: str, detail: str, event: str) -> None:
+    """막지 않는 경고: 기록하고 그 사건(PreToolUse · PostToolUse)의 additionalContext로 지휘자에게 알린다
+    (실측 2026-11-20 claude 2.1.329: PreToolUse도 막지 않고 글만 모델에 닿는다)."""
+    log_warning(hook, kind, detail)
+    notify(event, f'[{hook} 경고] {detail}')
+
+
+def notify(event: str, text: str) -> None:
+    """그 사건의 additionalContext로 글을 낸다 (훅 한 번에 한 번만 부른다 — stdout JSON은 하나여야 한다)."""
+    sys.stdout.reconfigure(encoding='utf-8')
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}, ensure_ascii=False))
+
+
+def session_file(session: str, suffix: str) -> str:
+    """세션별 훅 상태 파일 (state_dir()/hook_state/<세션>.<suffix>)."""
+    safe = re.sub(r'[^A-Za-z0-9_-]', '_', session or 'unknown')[:80]
+    return os.path.join(state_dir(), 'hook_state', f'{safe}.{suffix}')
+
+
+def add_pending(session: str, text: str) -> None:
+    """다음 턴 끝(Stop 훅)에 지휘자에게 알릴 글을 한 줄 덧붙인다 (SubagentStop처럼 지휘자에게 바로 닿지 않는 사건용).
+    덧붙이기만 하므로 서브에이전트 여럿이 함께 끝나도 줄이 섞이지 않는다 (한 줄 = write 한 번)."""
+    path = session_file(session, 'pending.jsonl')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(json.dumps(text, ensure_ascii=False) + '\n')
+
+
+def take_pending(session: str) -> list[str]:
+    """쌓인 글을 꺼내고 비운다 (이름을 바꾼 뒤 읽어, 읽는 사이 덧붙인 줄은 다음 번에 남는다)."""
+    path = session_file(session, 'pending.jsonl')
+    taken = path + f'.{os.getpid()}'
+    try:
+        os.replace(path, taken)
+    except OSError:
+        return []
+    try:
+        with open(taken, encoding='utf-8') as f:
+            return [json.loads(l) for l in f if l.strip()]
+    finally:
+        os.remove(taken)

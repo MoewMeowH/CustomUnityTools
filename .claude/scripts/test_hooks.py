@@ -1,4 +1,5 @@
-"""cleanup_guard · push_guard · run_mode_guard · share_guard · subagent_input_guard 회귀 시험 (/cross-review 10bfc8de41 반영).
+"""cleanup_guard · push_guard · run_mode_guard · share_guard · subagent_input_guard · habit_guard · commit_notice · plan_ref_guard ·
+text_guard · subagent_result_check · stop_check · record_check · commit_gate 회귀 시험 (셸 파서 무작위 시험은 test_shell_fuzz.py) (/cross-review 10bfc8de41 반영).
 사용: python -I .claude/scripts/test_hooks.py  → 마지막 줄 'ALL True'면 통과 (exit 0), 아니면 exit 1.
 H2는 임시 폴더에 저장소와 bare 원격을 만들어 시험한다 (실제 원격·실제 저장소는 건드리지 않는다).
 입력은 UTF-8 바이트로 보낸다 (Claude Code가 보내는 것과 같게 — 한글 깨짐 회귀 시험).
@@ -38,6 +39,26 @@ def h1(cmd: str, tool: str = 'Bash', cwd: str = OUT) -> tuple[int, str]:
     return run('cleanup_guard.py', {'tool_name': tool, 'tool_input': {'command': cmd}, 'cwd': cwd})
 
 expect('H1 절대 경로 단독 rm -rf', h1('rm -rf /f/AI/ToolWithCS/subagent_in/x'), 0)
+# 셸 퍼징(test_shell_fuzz)이 찾은 우회: 재귀 옵션 · 대상이 xargs 입력으로 들어가 실제로 rm -r -f가 실행되는데 훅이 알아채지 못했다
+expect('H1 xargs rm (재귀 옵션이 입력에)', h1('echo -r -f victim | xargs rm'), 2, '훅이 볼 수 없다')
+expect('H1 xargs -n rm --recursive', h1('echo --recursive x | xargs -n 9 rm'), 2, '훅이 볼 수 없다')
+expect('H1 변수 명령 이름 재귀 삭제', h1('c=rm; $c -rf victim'), 2)
+expect('H1 xargs rm 재귀 옵션 없음은 통과', h1('git ls-files -z | xargs -0 rm'), 0)
+expect('H1 { … | xargs rm; } (rm 뒤에 ;)', h1('{ echo -r -f victim | xargs rm; }'), 2, '훅이 볼 수 없다')
+# 주석 끝의 \ 는 줄을 잇지 않는다 — 다음 줄 rm은 실제로 실행된다
+expect('H1 주석 끝 \\ 다음 줄 재귀 삭제', h1('# 메모 \\\nrm --recursive victim'), 2)
+expect('H1 PowerShell 주석 끝 백틱 다음 줄 재귀 삭제', h1('# 메모 `\nRemove-Item -Recurse victim', 'PowerShell'), 2)
+expect('H1 줄 이음은 여전히 이음 (rm \\ ⏎ -rf)', h1('rm \\\n -rf victim'), 2)
+expect('H1 작은따옴표 안 \\ ⏎ (글자) 통과', h1("echo 'a \\\nb'"), 0)
+expect('H1 bash heredoc 본문의 쪼갠 이름 r""m', h1("bash <<'EOF'\nr\"\"m --recursive victim\nEOF"), 2)
+# 리뷰 f17e01ce58: C1 작은따옴표 안 \ 는 이스케이프가 아니다 ('\' 뒤 주석 끝 \ 는 다음 줄을 잇지 않는다) · C2 / O2 오탐
+expect("H1 '\\' 뒤 주석 끝 \\ 다음 줄 재귀 삭제 (C1)", h1("echo '\\'; # 메모 \\\nrm --recursive victim"), 2)
+expect("H1 echo 'xargs rm -rf victim'은 통과 (C2)", h1("echo 'xargs rm -rf victim'"), 0)
+expect('H1 변수 명령 이름 + 재귀가 아닌 r 옵션 -rA는 통과 (O2)', h1('$PY -m pytest -rA'), 0)
+expect('H1 PowerShell & $python … --report는 통과 (O2)', h1('& $python x.py --report', 'PowerShell'), 0)
+expect('H1 다른 조각의 재귀 옵션과 변수 명령 이름을 엮지 않음', h1('ls -R; $PY x.py'), 0)
+expect('H1 xargs \\rm (역슬래시 이름)', h1('echo --recursive victim | xargs \\rm'), 2, '훅이 볼 수 없다')
+expect('H1 변수 명령 이름 PowerShell -Recurse', h1('& $c -Recurse victim', 'PowerShell'), 2)
 expect('H1 Windows 절대 경로', h1('rm -rf "F:\\AI\\ToolWithCS\\subagent_in\\x"'), 0)
 expect('H1 PowerShell 절대 경로', h1('Remove-Item -LiteralPath "F:\\AI\\x" -Recurse -Force -Confirm:$false', 'PowerShell'), 0)
 expect('H1 PowerShell -ErrorAction 값은 경로 아님', h1('Remove-Item -LiteralPath "F:\\AI\\x" -Recurse -Force -ErrorAction SilentlyContinue', 'PowerShell'), 0)
@@ -46,12 +67,41 @@ expect('H1 PowerShell 쉼표 경로 중 상대', h1('Remove-Item -Recurse "F:\\A
 expect('H1 && 로 묶음', h1('dotnet test && rm -rf /f/AI/x'), 2, '묶여')
 expect('H1 cd 뒤', h1('cd /f/AI && rm -rf x'), 2)
 expect('H1 상대 경로', h1('rm -rf subagent_in/x'), 2, '절대 경로')
+# 2026-11-07 오탐 완화: 지난 기록에서 되풀이된 무해한 묶음은 통과, 작성 · 복사 · 실행과 섞인 삭제는 계속 막음
+expect('H1 완화 삭제 뒤 Test-Path', h1("Remove-Item -LiteralPath 'F:\\AI\\P\\subagent_in\\x' -Recurse -Force; Test-Path 'F:\\AI\\P\\subagent_in\\x'", 'PowerShell'), 0)
+expect('H1 완화 루트로 Set-Location 뒤 삭제', h1("Set-Location F:\\AI\\P; Remove-Item 'F:\\AI\\P\\subagent_in\\x' -Recurse -Force", 'PowerShell'), 0)
+expect('H1 완화 밖 cd 뒤 rm', h1('cd /f/AI && rm -rf "/f/AI/P/subagent_in/x"'), 0)
+expect('H1 완화 여러 삭제', h1('rm -rf /f/AI/P/a && rm -rf "/f/AI/P/b"'), 0)
+expect('H1 완화 삭제 뒤 ls | grep', h1('rm -rf /f/AI/P/a; ls /f/AI/P | grep a'), 0)
+expect('H1 완화 확인의 2>/dev/null', h1('rm -rf /f/AI/P/a; ls /f/AI/P/a 2>/dev/null'), 0)
+expect('H1 Git Bash /tmp는 계속 막음 (/tmp · /tmp/.. · 현재 폴더 비교 불가)', h1('rm -rf /tmp/hb-stats'), 2, '절대 경로')
+expect('H1 /tmp/.. 막음', h1('rm -rf /tmp/..'), 2, '절대 경로')
+# /cross-review 2cb5d051ff 반영: 읽기 확인 조각의 경로 · 괄호 · 붙여 쓴 리다이렉트
+expect('H1 묶음 경로 붙은 ls', h1('rm -rf /f/AI/P/x; ./ls'), 2, '묶여')
+expect('H1 묶음 tools/cat', h1('rm -rf /f/AI/P/x && tools/cat a'), 2, '묶여')
+expect('H1 묶음 PS 하위 식', h1("Write-Host (python -I run.py); Remove-Item 'F:\\AI\\P\\x' -Recurse", 'PowerShell'), 2, '묶여')
+expect('H1 묶음 PS 스크립트 블록 속 Set-Location', h1("gi . | Select-Object @{e={Set-Location 'F:\\AI\\P\\x\\s'}}; Remove-Item 'F:\\AI\\P\\x' -Recurse", 'PowerShell'), 2)
+expect('H1 묶음 프로세스 치환', h1('rm -rf /f/AI/P/x; cat <(python -I run.py)'), 2)
+expect('H1 묶음 붙여 쓴 리다이렉트', h1('rm -rf /f/AI/P/x; echo ok>/f/AI/P/out.txt'), 2, '묶여')
+expect('H1 묶음 따옴표 속 > 는 글자', h1('rm -rf /f/AI/P/x; echo "a > b"'), 0)
+expect('H1 완화 git rm -r와 commit', h1('git rm -r --cached GoldenSet && git commit -m "x"'), 0)
+expect('H1 완화 cd 뒤 작업 로그 heredoc 속 rmdir /s', h1("cd /f/AI/P && cat >> docs/log.md <<'EOF'\n- rmdir /s 로 지움\nEOF"), 0)
+expect('H1 따옴표 글 속 rm과 실제 삭제는 계속 막음 (따옴표 검사)', h1('echo "rm -rf 끝"; rm -rf /f/AI/P/a'), 2, '따옴표')
+expect('H1 묶음 mkdir · cp와 삭제', h1('mkdir -p /f/AI/P/x && cp a /f/AI/P/x && rm -rf /f/AI/P/y'), 2, '묶여')
+expect('H1 묶음 삭제 뒤 실행', h1('rm -rf /f/AI/P/x && python -I run.py'), 2, '묶여')
+expect('H1 묶음 확인에 리다이렉트', h1('rm -rf /f/AI/P/x; ls > /f/AI/P/out.txt'), 2, '묶여')
+expect('H1 묶음 cd 상대 경로', h1('cd sub && rm -rf /f/AI/P/x'), 2, '절대 경로')
+expect('H1 묶음 cd 변수', h1('cd $D; rm -rf /f/AI/P/x'), 2, '변수')
+expect('H1 묶음 cd로 대상 안에 들어감', h1('cd /f/AI/P/x/sub; rm -rf /f/AI/P/x'), 2, '현재 폴더')
+expect('H1 묶음 처음 현재 폴더도 봄 (cd 실패 대비)', h1('cd /f/AI; rm -rf /f/AI/P', cwd='F:\\AI\\P\\src'), 2, '현재 폴더')
+expect('H1 묶음 PS 삭제 뒤 Copy-Item', h1("Remove-Item 'F:\\AI\\x' -Recurse; Copy-Item a b", 'PowerShell'), 2, '묶여')
 expect('H1 변수', h1('rm -rf "$S/raw"'), 2, '변수')
 expect('H1 -fr', h1('rm -fr x'), 2)
 expect('H1 --recursive', h1('rm --recursive -f x'), 2)
 expect('H1 -- 뒤 경로', h1('rm -rf -- x'), 2, "'x'")
-expect('H1 PowerShell ; 로 묶음', h1('Remove-Item -Recurse -Force "F:\\x"; Test-Path "F:\\x"', 'PowerShell'), 2, '묶여')
-expect('H1 PowerShell 끝 \\ 경로 따옴표 (\\는 이스케이프 아님)', h1('Set-Location "F:\\AI\\x\\"; Remove-Item -Recurse -Force F:\\AI\\x\\sub', 'PowerShell'), 2)
+expect('H1 PowerShell 삭제 뒤 Test-Path는 통과 (2026-11-07 완화)', h1('Remove-Item -Recurse -Force "F:\\x"; Test-Path "F:\\x"', 'PowerShell'), 0)
+expect('H1 PowerShell ; 로 작성과 묶음', h1('Remove-Item -Recurse -Force "F:\\x"; Set-Content F:\\y.txt a', 'PowerShell'), 2, '묶여')
+expect('H1 PowerShell 끝 \\ 경로 따옴표 (\\는 이스케이프 아님)', h1('Set-Location "F:\\AI\\x\\"; Remove-Item -Recurse -Force F:\\AI\\x', 'PowerShell'), 2, '현재 폴더')
 expect('H1 rmdir /s', h1('rmdir /s /q build'), 2)
 expect('H1 rm 단일 파일은 통과', h1('rm -f a.txt && echo ok'), 0)
 expect('H1 git rm -r --cached 는 대상 아님', h1('git rm -r --cached GoldenSet'), 0)
@@ -81,8 +131,8 @@ expect("H1 $'…'로 숨긴 rm", h1("echo $'\\'' ; rm -rf build ; 'z'"), 2, '묶
 # 본문 검사가 먼저 막는다 (본문의 $( )는 실행되므로 data_only도 아님) — 이전에는 '명령 치환'으로 막힘
 expect('H1 따옴표 없는 heredoc 속 $()', h1('cat <<EOF\n$(rm -rf build)\nEOF'), 2, '[정리 명령 차단]')
 expect('H1 PowerShell 굽은 따옴표로 숨긴 삭제', h1("echo 'a’; Remove-Item -Recurse -Force x; ‘'", 'PowerShell'), 2)
-expect('H1 $#는 주석 아님', h1('echo $#; rm -rf x'), 2, '묶여')
-expect('H1 ${#a}는 주석 아님', h1('echo ${#a}; rm -rf x'), 2, '묶여')
+expect('H1 $#는 주석 아님', h1('echo $#; rm -rf x'), 2, '절대 경로')
+expect('H1 ${#a}는 주석 아님', h1('echo ${#a}; rm -rf x'), 2, '절대 경로')
 expect('H1 커밋 "$(cat heredoc)" 본문의 rm -rf 는 명령 아님', h1("git commit -m \"$(cat <<'EOF'\nrm -rf 정리 (don't)\nEOF\n)\""), 0)
 # /cross-review 8722c947f7 반영 (bash · PowerShell 실측과 같게)
 for name, cmd, tool in [
@@ -227,12 +277,34 @@ try:
     expect('H2 깨끗한 새 커밋', h2(), 0)
     g('push', '-q', 'origin', 'HEAD:main')
     expect('H2 푸시할 것 없음', h2(), 0)
+    # 2026-11-07 오탐 완화
+    expect('H2 완화 push | tail', h2('git push origin HEAD:main 2>&1 | tail -3'), 0)
+    expect('H2 완화 앞 git log', h2('git log --oneline origin/main..HEAD; git push origin HEAD:main | tail -3'), 0)
+    expect('H2 완화 PS Select-Object', h2('git push origin main 2>&1 | Select-Object -Last 3', 'PowerShell'), 0)
+    expect('H2 완화 git stash push', h2('git stash push src/a.cs && git stash list'), 0)
+    expect('H2 완화 커밋 메시지 속 git push', h2('git add -A && git commit -m "git push 전 비밀 값 검사 고침"'), 0)
+    expect('H2 완화 cd 뒤 작업 로그 heredoc 속 push', h2("cd /tmp && cat >> log.md <<'EOF'\ngit push origin main 끝\nEOF"), 0)
+    expect('H2 push 뒤 다른 명령', h2('git push origin HEAD:main && echo ok'), 2, '묶여')
+    expect('H2 push 앞 git fetch', h2('git fetch && git push origin HEAD:main'), 2, '묶여')
+    expect('H2 push 둘', h2('git push origin HEAD:main; git push origin HEAD:dev'), 2, '묶여')
+    expect('H2 push 뒤 파일로 리다이렉트', h2('git push origin HEAD:main | tail -3 > out.txt'), 2, '묶여')
+    expect('H2 bash -c 속 git push는 계속 막음', h2('git add -A && bash -c "git push origin main"'), 2, '따옴표')
+    # /cross-review 2cb5d051ff 반영
+    expect('H2 단독 git stash push', h2('git stash push -m "x" src/a.cs'), 0)
+    expect('H2 앞 git log --output은 막음 (브랜치 ref 바꾸기)', h2('git log -1 --format=%H --output=.git/refs/heads/main x; git push origin main'), 2, '묶여')
+    expect('H2 앞 git log --outp 줄임도 막음', h2('git log --outp=f -1; git push origin main'), 2, '묶여')
+    expect('H2 뒤 붙여 쓴 리다이렉트', h2('git push origin HEAD:main | tail -3>out.txt'), 2, '묶여')
+    expect('H2 경로 붙은 tail', h2('git push origin HEAD:main | ./tail -3'), 2, '묶여')
+    expect('H2 커밋 메시지 묶음의 붙여 쓴 리다이렉트', h2('git add -A && git commit -m "git push 고침">log.txt'), 2, '따옴표')
 
     commit('b.cs', f'var k = "{SECRET}";\n')
     expect('H2 API 키 모양', h2(), 2, 'sk-Q…')
     expect('H2 원격 생략 (origin 기본)', h2('git push'), 2, '비밀 값')
     expect('H2 PowerShell', h2('git push origin main', 'PowerShell'), 2, '비밀 값')
     expect('H2 commit 과 묶음 (실행 전이라 못 봄)', h2('git add -A && git commit -m x && git push'), 2, '묶여')
+    expect('H2 완화 묶음에서도 비밀 값 검사', h2('git log -1; git push origin HEAD:main 2>&1 | tail -3'), 2, '비밀 값')
+    expect('H2 값이 stash로 끝나도 push (빈틈 회귀)', h2('git -c user.name=stash push origin main'), 2, '전역 옵션')
+    expect('H2 묶음에서 값이 stash로 끝나도 push', h2('git log -1; git -c x=stash push origin main'), 2, '전역 옵션')
     expect('H2 cd 와 함께', h2(f'cd {repo} ; git push'), 2)
     expect('H2 전역 옵션', h2('git --no-pager push origin main'), 2, '전역 옵션')
     expect('H2 --all', h2('git push --all origin'), 2, '--all')
@@ -317,6 +389,22 @@ try:
     expect('H2 쪼갠 이름 gi""t push', h2("bash -c 'gi\"\"t push origin main'"), 2, '따옴표 문자열')
     expect('H2 없는 원격', h2('git push nowhere main'), 2, '원격')
     expect('H2 저장소가 아닌 곳', run('push_guard.py', {'tool_name': 'Bash', 'tool_input': {'command': 'git push'}, 'cwd': tmp}, env), 2, '검사 중 오류')
+    # 셸 퍼징(test_shell_fuzz)이 찾은 우회: 실제로 git push가 실행되는데 훅이 알아채지 못했다
+    for name, cmd in [('xargs가 git을 실행', 'echo push --force | xargs git'), ('xargs 옵션 뒤 git', 'echo push | xargs -n 9 git'),
+                      ('변수 명령 이름 ${c}', 'c=git; ${c} push origin main'), ('변수 명령 이름 $c', 'c=git; $c push'),
+                      ('따옴표 변수 명령 이름', 'c=git; "$c" push')]:
+        expect(f'H2 {name}', run('push_guard.py', {'tool_name': 'Bash', 'tool_input': {'command': cmd}, 'cwd': tmp}, env), 2, '훅이 볼 수 없다')
+    for name, cmd, tool in [('bash heredoc 본문의 변수 명령 이름', "bash <<'EOF'\nc=git; $c -c core.x=y push\nEOF", 'Bash'),
+                            ('bash heredoc 본문의 쪼갠 이름', "bash <<'EOF'\ngi\"\"t push\nEOF", 'Bash'),
+                            ('iex 작은따옴표 안 백틱 줄 이음', "Invoke-Expression 'git `\npush origin main'", 'PowerShell'),
+                            ("bash -c '…' 안 \\ 줄 이음", "bash -c 'git \\\npush'", 'Bash')]:
+        expect(f'H2 {name}', run('push_guard.py', {'tool_name': tool, 'tool_input': {'command': cmd}, 'cwd': tmp}, env), 2)
+    expect('H2 xargs git이지만 push 없음은 통과', run('push_guard.py', {'tool_name': 'Bash', 'tool_input': {'command': 'git ls-files | xargs git log -1'}, 'cwd': tmp}, env), 0)
+    expect('H2 변수 이름 명령이지만 push 없음은 통과', run('push_guard.py', {'tool_name': 'Bash', 'tool_input': {'command': 'c=git; $c status'}, 'cwd': tmp}, env), 0)
+    # 리뷰 f17e01ce58 C1 · C2
+    expect("H2 '\\' 뒤 주석 끝 \\ 다음 줄 git push (C1)", run('push_guard.py', {'tool_name': 'Bash', 'tool_input': {'command': "echo '\\'; # 메모 \\\ngit push"}, 'cwd': tmp}, env), 2)
+    expect("H2 echo 'xargs git push'는 통과 (C2)", run('push_guard.py', {'tool_name': 'Bash', 'tool_input': {'command': "echo 'xargs git push'"}, 'cwd': tmp}, env), 0)
+    expect('H2 커밋 메시지 속 $c push는 통과 (C2)', run('push_guard.py', {'tool_name': 'Bash', 'tool_input': {'command': 'git commit -m "c=git; $c push"'}, 'cwd': tmp}, env), 0)
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
@@ -439,6 +527,36 @@ try:
     expect('H4 서브에이전트와 sub_* 섞음', h3('review_main', '[ownReview:self-reviewer+sub_security] 이유', good + '\n' + api), 2, '섞였다')
     expect('H4 sub_direction은 모름', h3('review_main', '[ownReview:sub_direction] 이유', api), 2, '모른다')
     expect('H4 서브에이전트 태그에 상대 경로는 계속 막음', h3('review_main', tag, api), 2, 'subagent_in/ 밖')
+
+    # 나가는 글 (모든 모드) · diff는 파일로 (review_* · sub_self/perf/security · perf_*)
+    def rm(mode: str, text: str, context=None) -> tuple[int, str]:
+        ti = {'mode': mode, 'input': text, 'reason': '이유'}
+        if context is not None:
+            ti['context'] = context
+        return run('run_mode_guard.py', {'tool_name': 'mcp__hb-orchestration__run_mode', 'tool_input': ti}, env)
+
+    expect('나가는 글 사용자 폴더 경로', rm('design_lite', '로그: C:\\Users\\kim\\AppData\\Local\\HB_Chat\\x.log'), 2, '사용자 폴더 경로')
+    expect('나가는 글 Git Bash 사용자 폴더', rm('crash_main', '스택: /c/Users/kim/proj/a.cs:12'), 2, '사용자 폴더 경로')
+    expect('나가는 글 비밀 값', rm('research_main', 'key=sk-' + 'Z' * 30), 2, '비밀')
+    expect('나가는 글 가짜 값 표식도 막음', rm('design_lite', 'sk-abcdefghijklmnopqrstu'), 2, '비밀')
+    expect('나가는 글 작업 경로는 통과', rm('design_lite', '대상 F:\\AI\\ToolWithCS\\Orchestration\\a.cs'), 0)
+    expect('나가는 글 환경 변수 꼴은 통과', rm('design_lite', '데이터 폴더 기본값은 %LOCALAPPDATA%\\HB_Chat'), 0)
+    expect('나가는 글 @추가 루트는 통과', rm('sub_self', '중심: @orch/src/Foo.cs', [{'path': '@orch/src/Foo.cs', 'startLine': 1, 'endLine': 9}]), 0)
+    os.makedirs(os.path.join(tmp, '.claude'), exist_ok=True)
+    open(os.path.join(tmp, '.claude', 'share_guard.local.txt'), 'w', encoding='utf-8').write('# 사내 이름\nAcmeInternal\n')
+    expect('나가는 글 프로젝트 패턴', rm('design_lite', 'AcmeInternal 서버 구조'), 2, '프로젝트 패턴')
+    os.remove(os.path.join(tmp, '.claude', 'share_guard.local.txt'))
+    hunk = 'diff --git a/x.cs b/x.cs\n--- a/x.cs\n+++ b/x.cs\n@@ -1,2 +1,3 @@\n+a\n'
+    expect('diff 본문 sub_self', rm('sub_self', '의도: x\n' + hunk), 2, 'diff 본문')
+    expect('diff 본문 perf_main', rm('perf_main', '@@ -10 +10,2 @@\n+b'), 2, 'diff 본문')
+    expect('diff 본문 design_lite는 대상 아님', rm('design_lite', hunk), 0)
+    expect('diff 글자를 설명한 줄은 통과', rm('sub_self', '변경은 `diff --git` 파일로 첨부'), 0)
+    first = {'path': 'review_tmp/2026-11-07_x.diff', 'startLine': 1, 'endLine': 40}
+    other = {'path': 'src/a.cs', 'startLine': 1, 'endLine': 9}
+    expect('.diff 첫 항목', rm('sub_self', '의도: x', [first, other]), 0)
+    expect('.diff 둘째 항목', rm('sub_self', '의도: x', [other, first]), 2, '첫 항목')
+    expect('.diff 없음', rm('sub_security', '의도: x', [other]), 0)
+    expect('context가 JSON 글', rm('sub_perf', '의도: x', json.dumps([other, first])), 2, '첫 항목')
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
@@ -663,6 +781,13 @@ try:
     # 읽기 예외를 좁혀 막히는 것 (단독 읽기 명령만, git commit 속 낱말도 막힘 — 사용자 "git 명령어는 크게 신경 안써도되")
     for cmd in ['cat notes.md | grep slackplan', 'echo slackplan list', 'ls bin/slackplan.exe', 'git commit -m "slackplan new 형식"']:
         expect(f'H5 좁힌 예외 {cmd}', h5raw(cmd), 2)
+    # 2026-11-07 오탐 완화: cd · mkdir 조각은 데이터 전용 판정에서 중립 (작업 로그 heredoc 속 SlackPlanBot · slackplan 글자)
+    expect('H5 완화 cd 뒤 작업 로그 heredoc', h5raw("cd /tmp && cat >> docs/log.md <<'EOF'\n- SlackPlanBot 고침, slackplan new 로 올림\nEOF"), 0)
+    expect('H5 완화 mkdir 뒤 heredoc', h5raw("mkdir -p /tmp/d && cat > /tmp/d/a.md <<'EOF'\nslackplan reply X 글\nEOF"), 0)
+    expect('H5 완화 PS Set-Location 뒤 here-string', h5raw("Set-Location C:\\t; @'\nslackplan new a.md\n'@ | Add-Content log.md", 'PowerShell'), 0)
+    expect('H5 cd 뒤 bash heredoc은 계속 막음', h5raw("cd /tmp && bash <<'EOF'\nslackplan new a.md\nEOF"), 2, '데이터 전용')
+    expect('H5 cd 뒤 heredoc + echo는 계속 막음', h5raw("cd /tmp && cat >> log.md <<'EOF'\nslackplan new a.md\nEOF\necho done"), 2, '데이터 전용')
+    expect('H5 셸 감싸개 속 SlackPlanBot은 계속 대상', h5raw('powershell -Command "foreach ($t in \'F:\\AI\\SlackPlanBot\') { Write-Host $t }"'), 2)
     subprocess.run(['git', 'init', '-q', proj], check=True, capture_output=True)
     subprocess.run(['git', '-C', proj, 'add', '-f', '.claude/share_guard.local.txt'], check=True, capture_output=True)
     expect('H5 share_guard.local.txt 추적됨', h5(f'new {clean}'), 2, '추적')
@@ -678,8 +803,9 @@ try:
     os.makedirs(os.path.join(run_dir, 'src', 'deep'))
     open(os.path.join(run_dir, 'src', 'a.cs'), 'w').close()
 
-    def h6(prompt, tool: str = 'Agent') -> tuple[int, str]:
-        return run('subagent_input_guard.py', {'tool_name': tool, 'tool_input': {'subagent_type': 'self-reviewer', 'prompt': prompt}}, env6)
+    # CLAUDE.md 검사는 서브에이전트 종류와 상관없다 — 입력 준비물 검사(검토형)는 아래 따로
+    def h6(prompt, tool: str = 'Agent', agent: str = 'general-purpose') -> tuple[int, str]:
+        return run('subagent_input_guard.py', {'tool_name': tool, 'tool_input': {'subagent_type': agent, 'prompt': prompt}}, env6)
 
     def put(rel: str, is_dir: bool = False) -> str:
         p = os.path.join(proj6, rel)
@@ -751,8 +877,624 @@ try:
     expect('H6 prompt가 문자열 아님 (언급 있음)', run('subagent_input_guard.py', {'tool_name': 'Agent', 'tool_input': {'prompt': {'folder': 'subagent_in/2026-10-27_x'}}}, env6), 2, '[입력 차단]')
     os.remove(p)
     expect('H6 깨진 입력은 막음', (lambda r: (r.returncode, r.stderr.decode('utf-8', 'replace')))(subprocess.run([sys.executable, '-I', os.path.join(HERE, 'subagent_input_guard.py')], input=b'{', capture_output=True, env=env6)), 2)
+    # 입력 준비물: 리뷰 지침 · 실수 목록 사본
+    expect('H6 self-reviewer 지침 없음', h6(rel, agent='self-reviewer'), 2, 'REVIEW_GUIDELINES.md')
+    expect('H6 perf-reviewer 지침 없음 (Windows 경로)', h6(win, agent='perf-reviewer'), 2, 'REVIEW_GUIDELINES.md')
+    expect('H6 self-reviewer 폴더 언급 없음', h6('대상: src/a.cs', agent='self-reviewer'), 2, '폴더가 없다')
+    expect('H6 self-reviewer 없는 폴더', h6('폴더: subagent_in/없는폴더/', agent='self-reviewer'), 2, '폴더가 없다')
+    put('subagent_in/2026-10-27_x/REVIEW_GUIDELINES.md')
+    expect('H6 self-reviewer 지침 있음', h6(rel, agent='self-reviewer'), 0)
+    expect('H6 SendMessage는 준비물 안 봄', run('subagent_input_guard.py', {'tool_name': 'SendMessage', 'tool_input': {'to': 'a1', 'message': '대상: x'}}, env6), 0)
+    os.makedirs(os.path.join(proj6, '.claude', 'mistakes'))
+    mk = os.path.join(proj6, '.claude', 'mistakes', 'self-reviewer.md')
+    open(mk, 'w', encoding='utf-8').write('# self-reviewer 실수\n<!--\n- 주석 안 예시\n-->\n')
+    expect('H6 실수 목록이 주석뿐', h6(rel, agent='self-reviewer'), 0)
+    open(mk, 'a', encoding='utf-8').write('- 하지 말 것 → 대신 할 것 (2026-11-07, 시험)\n')
+    expect('H6 실수 목록 사본 없음', h6(rel, agent='self-reviewer'), 2, '_SUBAGENT_MISTAKES.md')
+    put('subagent_in/2026-10-27_x/_SUBAGENT_MISTAKES.md')
+    expect('H6 실수 목록 사본 있음', h6(rel, agent='self-reviewer'), 0)
+    open(os.path.join(proj6, '.claude', 'mistakes', 'direction-reviewer.md'), 'w', encoding='utf-8').write('- 항목 (2026-11-07, 시험)\n')
+    os.makedirs(os.path.join(proj6, 'subagent_in', '2026-11-07_d'))
+    expect('H6 direction 실수 사본 없음 (지침은 안 봄)', h6('폴더: subagent_in/2026-11-07_d/', agent='direction-reviewer'), 2, '_SUBAGENT_MISTAKES.md')
+    expect('H6 direction 폴더 언급 없음은 통과', h6('요청 원문과 계획서', agent='direction-reviewer'), 0)
+    # web-searcher 위임 메시지: 비밀 · 사용자 폴더 경로
+    expect('H6 web-searcher 사용자 폴더 경로', h6('C:\\Users\\kim\\AppData\\x 크래시 원인 검색', agent='web-searcher'), 2, '사용자 폴더 경로')
+    expect('H6 web-searcher 비밀 값', h6('키 sk-' + 'Q' * 24 + ' 로 된 오류', agent='web-searcher'), 2, '비밀')
+    expect('H6 web-searcher 보통 검색', h6('Unity 6 IL2CPP NullReferenceException in Addressables 사례, 범위: 2025~', agent='web-searcher'), 0)
+    expect('H6 web-searcher 환경 변수 꼴 경로', h6('%LOCALAPPDATA%\\Unity 로그 위치 문서', agent='web-searcher'), 0)
+    expect('H6 web-searcher WSL 사용자 폴더', h6('/mnt/c/Users/kim/x.log 오류', agent='web-searcher'), 2, '사용자 폴더 경로')
+    expect('H6 web-searcher UNC 사용자 폴더', h6('\\\\localhost\\c$\\Users\\kim\\x.log 오류', agent='web-searcher'), 2, '사용자 폴더 경로')
+    expect('H6 SendMessage 사용자 폴더 경로', run('subagent_input_guard.py', {'tool_name': 'SendMessage', 'tool_input': {'to': 'a1', 'message': 'C:\\Users\\kim\\AppData\\x 로 다시 찾아봐'}}, env6), 2, 'SendMessage')
+    expect('H6 SendMessage 보통 글', run('subagent_input_guard.py', {'tool_name': 'SendMessage', 'tool_input': {'to': 'a1', 'message': 'Unity 6 사례를 더 찾아봐'}}, env6), 0)
+    expect('H6 general-purpose 첫 위임의 사용자 경로는 안 봄', h6('C:\\Users\\kim\\.claude\\projects 기록을 집계', agent='general-purpose'), 0)
 finally:
     shutil.rmtree(proj6, ignore_errors=True)
+
+# ── H7 habit_guard ──
+# (가) 백슬래시 코드: 셸 종류와 상관없이 돈다. (나) cd: Windows 경로 기준이라 Windows에서만.
+ROOT7 = 'F:\\AI\\Proj' if os.name == 'nt' else '/proj'
+env7 = dict(os.environ, CLAUDE_PROJECT_DIR=ROOT7, LOCALAPPDATA='C:\\Users\\x\\AppData\\Local', TEMP='C:\\Users\\x\\AppData\\Local\\Temp')
+
+
+def h7(cmd: str, tool: str = 'Bash', cwd: str | None = ROOT7, env: dict | None = None) -> tuple[int, str]:
+    payload = {'tool_name': tool, 'tool_input': {'command': cmd}}
+    if cwd is not None:
+        payload['cwd'] = cwd
+    return run('habit_guard.py', payload, env or env7)
+
+
+expect('H7 python heredoc 백슬래시', h7("python -I - <<'EOF'\nprint('a\\nb')\nEOF"), 2, '[셸 습관 차단]')
+expect('H7 python heredoc 백슬래시 없음', h7("python -I - <<'EOF'\nprint(1)\nEOF"), 0)
+expect('H7 cat | python heredoc 백슬래시', h7("cat <<'EOF' | python -\nx = '\\t'\nEOF"), 2, '실행기')
+expect('H7 bash heredoc 백슬래시', h7("bash <<'EOF'\necho a\\b\nEOF"), 2)
+expect('H7 따옴표 없는 heredoc도', h7("python - <<EOF\nprint('\\n')\nEOF"), 2)
+expect('H7 python -c 백슬래시', h7('python -c "print(\'a\\nb\')"'), 2, '-c')
+expect('H7 python -I -X utf8 -c 백슬래시', h7('python -I -X utf8 -c "print(\'\\t\')"'), 2)
+expect('H7 묶음 뒤 python -c 백슬래시', h7('ls && python -c "import re; re.compile(\'\\d\')"'), 2)
+expect('H7 python -c 백슬래시 없음', h7('python -c "print(1)"'), 0)
+expect('H7 node -e 백슬래시', h7('node -e "console.log(\'a\\n\')"'), 2)
+expect('H7 python 스크립트 실행', h7('python -I F:/x/run.py "C:\\in.txt"'), 0)
+expect('H7 cat으로 코드 파일 쓰기', h7("cat > /f/x/a.py <<'EOF'\ns = '\\n'\nEOF"), 2, '코드 파일')
+expect('H7 cat heredoc | tee 코드 파일', h7("cat <<'EOF' | tee a.cs\nvar s = \"\\n\";\nEOF"), 2, '코드 파일')
+expect('H7 작업 로그 heredoc 뒤 다른 명령의 .py 쓰기', h7("cat >> docs/worklog.md <<'EOF'\n- F:\\AI\\x\nEOF\ngit show HEAD:a.py > b.py"), 0)
+expect('H7 작업 로그 heredoc 백슬래시',h7("cat >> docs/worklog.md <<'EOF'\n- 경로 F:\\AI\\x\nEOF"), 0)
+expect('H7 git commit heredoc 백슬래시', h7("git commit -F - <<'EOF'\nfix C:\\x path\nEOF"), 0)
+expect('H7 cat heredoc 뒤 git add', h7("cat > docs/a.md <<'EOF'\nF:\\AI\nEOF\ngit add docs/a.md"), 0)
+expect('H7 grep 인자의 py 낱말', h7("cat <<'EOF' | grep py\nC:\\x\nEOF"), 0)
+expect('H7 PS here-string → python', h7("$c = @'\nprint('a\\n')\n'@\n$c | python -", tool='PowerShell'), 2)
+expect('H7 PS here-string 커밋 메시지', h7("git commit -m @'\nfix C:\\x\n'@", tool='PowerShell'), 0)
+expect('H7 PS here-string 작업 로그', h7("@'\n- F:\\AI\\x\n'@ | Add-Content docs/worklog.md", tool='PowerShell'), 0)
+expect('H7 PS python -c 백슬래시', h7('python -c "print(\'\\n\')"', tool='PowerShell'), 2)
+expect('H7 PS 코드 파일로 Set-Content', h7("@'\nx = '\\n'\n'@ | Set-Content -Path a.py", tool='PowerShell'), 2, '코드 파일')
+expect('H7 다른 도구는 무시', run('habit_guard.py', {'tool_name': 'Read', 'tool_input': {}}, env7), 0)
+expect('H7 깨진 입력은 막음', (lambda r: (r.returncode, r.stderr.decode('utf-8', 'replace')))(subprocess.run([sys.executable, '-I', os.path.join(HERE, 'habit_guard.py')], input=b'{', capture_output=True, env=env7)), 2)
+
+if os.name == 'nt':
+    SUB7 = 'F:\\AI\\Proj\\src'
+    expect('H7 cd 상대 하위', h7('cd docs && ls'), 2, '하위 폴더')
+    expect('H7 cd 절대 하위 (Git Bash)', h7('cd /f/AI/Proj/src && dotnet build'), 2)
+    expect('H7 cd 하위 ; 묶음', h7('cd src; grep -n x y'), 2)
+    expect('H7 cd 하위 단독', h7('cd src'), 2)
+    expect('H7 서브셸 cd', h7('(cd docs && ls)'), 0)
+    expect('H7 명령 치환 안 cd', h7('x=$(cd src && pwd); echo $x'), 0)
+    expect('H7 bash -c 안 cd', h7('bash -c "cd src && ls"'), 0)
+    expect('H7 밖 cd /tmp', h7('cd /tmp && ls'), 0)
+    expect('H7 다른 드라이브', h7('cd /c/Users/x && ls'), 0)
+    expect('H7 하위에서 루트로 돌아감', h7('cd /f/AI/Proj', cwd=SUB7), 0)
+    expect('H7 하위에서 cd 없음', h7('ls', cwd=SUB7), 0)
+    expect('H7 하위에서 다른 하위로', h7('cd ../docs && ls', cwd=SUB7), 2)
+    expect('H7 하위에서 갔다가 돌아옴', h7('cd /f/AI/Proj/docs && ls && cd /f/AI/Proj/src', cwd=SUB7), 0)
+    expect('H7 갔다가 루트로', h7('cd src && make && cd /f/AI/Proj'), 0)
+    expect('H7 ~ 밖', h7('cd ~/.claude/projects && ls'), 0)
+    expect('H7 인자 없는 cd', h7('cd'), 0)
+    expect('H7 환경 변수 밖', h7('cd "$LOCALAPPDATA/Temp" && ls'), 0)
+    expect('H7 환경 변수가 하위', h7('cd "$CLAUDE_PROJECT_DIR/src"'), 2, '하위 폴더')
+    expect('H7 셸 변수는 못 풂', h7('S=/f/AI/Proj/src; cd $S && ls'), 2, '풀 수 없다')
+    expect('H7 같은 이름 환경 변수도 대입하면 못 풂', h7('LOCALAPPDATA=/f/AI/Proj; cd $LOCALAPPDATA'), 2, '풀 수 없다')
+    expect('H7 cd -', h7('cd -'), 2, '풀 수 없다')
+    expect('H7 pushd popd 짝', h7('pushd src && make && popd'), 0)
+    expect('H7 pushd만', h7('pushd src && make'), 2)
+    expect('H7 git -C', h7('git -C src status'), 0)
+    expect('H7 if 안 cd 하위', h7('if true; then cd src; fi'), 2)
+    expect('H7 if 안 cd 밖', h7('if true; then cd /tmp; fi'), 0)
+    expect('H7 heredoc 본문의 cd 글자', h7("cat >> docs/a.md <<'EOF'\ncd src && ls\nEOF"), 0)
+    expect('H7 따옴표 없는 heredoc 본문의 cd 글자', h7("cat >> docs/a.md <<EOF\ncd src\nEOF"), 0)
+    expect('H7 따옴표 안 cd 글자', h7('echo "cd src && ls"'), 0)
+    expect('H7 주석의 cd', h7('ls # cd src'), 0)
+    expect('H7 ${#x} 뒤 cd도 봄', h7('a=(1 2); echo ${#a}; cd src'), 2)
+    expect('H7 cwd 없이 상대 cd', h7('cd src', cwd=None), 2, '셸 현재 폴더를 몰라')
+    expect('H7 cwd 없이 절대 밖 cd', h7('cd /tmp', cwd=None), 0)
+    expect('H7 CLAUDE_PROJECT_DIR 없음', h7('cd src', env={k: v for k, v in env7.items() if k != 'CLAUDE_PROJECT_DIR'}), 2, 'CLAUDE_PROJECT_DIR')
+    expect('H7 PS Set-Location 하위', h7('Set-Location src; Get-ChildItem', tool='PowerShell'), 2, '하위 폴더')
+    expect('H7 PS cd 절대 하위', h7('cd F:\\AI\\Proj\\src', tool='PowerShell'), 2)
+    expect('H7 PS -Path 하위', h7('Set-Location -Path src', tool='PowerShell'), 2)
+    expect('H7 PS $env 밖', h7('Set-Location $env:TEMP', tool='PowerShell'), 0)
+    expect('H7 PS 셸 변수 못 풂', h7('$d = "src"; Set-Location $d', tool='PowerShell'), 2, '풀 수 없다')
+    expect('H7 PS Push/Pop 짝', h7('Push-Location src; dotnet build; Pop-Location', tool='PowerShell'), 0)
+    expect('H7 PS 드라이브 상대 \\', h7('cd \\Windows', tool='PowerShell'), 0)
+    expect('H7 PS 공급자 경로', h7('Set-Location HKCU:\\Software', tool='PowerShell'), 0)
+    expect('H7 PS 스크립트 블록 안 cd', h7('& { Set-Location src }', tool='PowerShell'), 2)
+    expect('H7 PS 하위에서 루트로', h7('Set-Location F:\\AI\\Proj', tool='PowerShell', cwd=SUB7), 0)
+
+# (다) 사용자용 HB 앱 실행 · (라) Sync -Force — 명령 자리만
+CHAT = '/f/AI/X/HB_Chat/src/HB.Chat'
+DASH = 'F:\\AI\\X\\HB_Orchestration\\src\\HB.Orchestration.Dashboard'
+expect('H7 HB_Chat.bat', h7('/f/AI/X/HB_Chat/HB_Chat.bat'), 2, '사용자용')
+expect('H7 cmd /c HB_Chat_Desktop.bat', h7('cmd /c F:\\AI\\X\\HB_Chat\\HB_Chat_Desktop.bat'), 2, '사용자용')
+expect('H7 PS Start-Process 데스크톱 exe', h7("Start-Process -FilePath 'F:\\AI\\X\\bin\\HB.Chat.Desktop.exe'", tool='PowerShell'), 2, '사용자용')
+expect('H7 dotnet run 데스크톱', h7('dotnet run --project /f/AI/X/HB_Chat/src/HB.Chat.Desktop'), 2, '데스크톱')
+expect('H7 HB_Orchestration.bat dashboard', h7('/f/AI/X/HB_Orchestration/HB_Orchestration.bat dashboard'), 2, '대시보드')
+expect('H7 HB_Orchestration.bat 메뉴', h7('cmd /c F:\\AI\\X\\HB_Orchestration\\HB_Orchestration.bat'), 2, '메뉴')
+expect('H7 HB_Orchestration.bat all', h7('HB_Orchestration.bat all', tool='PowerShell'), 2)
+expect('H7 HB_Orchestration.bat publish', h7('echo Y| /f/AI/X/HB_Orchestration/HB_Orchestration.bat publish'), 0)
+expect('H7 대시보드 5290', h7(f'dotnet run --project {DASH} --no-build -- --urls http://localhost:5290', tool='PowerShell'), 2, '사용자 포트')
+expect('H7 대시보드 urls 없음', h7(f'dotnet run --project {DASH}', tool='PowerShell'), 2, '--urls 없이')
+expect('H7 대시보드 시험 포트', h7(f'dotnet run --project {DASH} -c Release --urls http://localhost:5299', tool='PowerShell'), 0)
+expect('H7 대시보드 exe 5280', h7('./HB.Orchestration.Dashboard.exe --Urls http://localhost:5280'), 2, '사용자 포트')
+expect('H7 대시보드 exe 시험 포트', h7('/f/AI/X/bin/HB.Orchestration.Dashboard.exe --Urls http://localhost:5299 --contentRoot /f/AI/X'), 0)
+expect('H7 HB.Chat 현재 폴더 run 포트 없음', h7(f'( cd {CHAT} && dotnet run -c Debug --no-build )'), 2, '--urls 없이')
+expect('H7 HB.Chat DataDir 없음', h7(f'dotnet run --project {CHAT} -- --Urls=http://localhost:5297'), 2, 'DataDir')
+expect('H7 HB.Chat 시험 서버', h7(f'( cd {CHAT} && S=/c/Users/x/AppData/Local/Temp/t && dotnet run -c Debug --no-build -- --Urls=http://localhost:5291 "--Chat:DataDir=$S/data" )'), 0)
+expect('H7 HB.Chat 환경 변수 DataDir', h7(f'Chat__DataDir=/tmp/d dotnet run --project {CHAT} -- --urls=http://localhost:5291'), 0)
+expect('H7 HB.Chat ASPNETCORE_URLS 5290', h7(f'ASPNETCORE_URLS=http://localhost:5290 Chat__DataDir=/tmp/d dotnet run --project {CHAT}'), 2, '사용자 포트')
+expect('H7 HB.Chat exe 시험 서버', h7('F:\\AI\\X\\bin\\HB.Chat.exe --urls http://localhost:5293 --Chat:DataDir=C:\\t', tool='PowerShell'), 0)
+expect('H7 cmd /c 안 dotnet run', h7(f'cmd /c "dotnet run --project {CHAT}"'), 2, '--urls 없이')
+expect('H7 dotnet build HB.Chat', h7(f'dotnet build {CHAT} -c Release'), 0)
+expect('H7 dotnet test HB.Chat', h7('dotnet test /f/AI/X/HB_Chat/tests/HB.Chat.Tests'), 0)
+expect('H7 dotnet run 다른 프로젝트', h7('dotnet run --project /f/AI/X/tools/Show -- a b'), 0)
+expect('H7 dotnet run 파일 앱', h7('dotnet run show.cs -- src/a.cs', cwd='C:\\Users\\x\\AppData\\Local\\Temp\\idx'), 0)
+expect('H7 bat 읽기', h7('cat /f/AI/X/HB_Chat/HB_Chat.bat; grep -n 5290 /f/AI/X/HB_Chat/HB_Chat.bat'), 0)
+expect('H7 작업 로그 heredoc 속 실행 글', h7(f"cat >> docs/a.md <<'EOF'\ndotnet run --project {CHAT} -- --urls http://localhost:5290\nHB_Chat.bat\nEOF"), 0)
+expect('H7 따옴표 속 실행 글', h7('git commit -m "HB_Chat.bat 고침 · dotnet run 5290"'), 0)
+SYNC = 'F:\\AI\\X\\tools\\Sync-ProjectFiles.ps1'
+expect('H7 Sync -Force', h7(f'powershell -ExecutionPolicy Bypass -File {SYNC} -UnityProject F:\\AI\\T -Apply -Force'), 2, '-Force')
+expect('H7 Sync & -force', h7(f"& '{SYNC}' -All -Apply -force", tool='PowerShell'), 2, '-Force')
+expect('H7 Sync 줄임 -Fo', h7(f'powershell -File {SYNC} -Apply -Fo'), 2)
+expect('H7 Sync -Force:$true', h7(f'& {SYNC} -Apply -Force:$true', tool='PowerShell'), 2)
+expect('H7 Sync 긴 대시 –Force', h7(f'& {SYNC} -Apply –Force', tool='PowerShell'), 2)
+expect('H7 Sync -Force:$false', h7(f'& {SYNC} -Apply -Force:$false', tool='PowerShell'), 0)
+expect('H7 Sync -All 비교', h7(f'powershell -ExecutionPolicy Bypass -File {SYNC} -All'), 0)
+expect('H7 Sync -Apply', h7(f'powershell -File {SYNC} -UnityProject F:\\AI\\T -Apply'), 0)
+expect('H7 Sync 글 grep -Force', h7(f"grep -n -- '-Force' {SYNC}"), 0)
+# /cross-review 2cb5d051ff 반영: 감싸개 · 본문 · 형식
+DESK = 'F:\\AI\\X\\HB_Chat\\src\\HB.Chat.Desktop'
+expect('H7 powershell.exe -File Sync -Force', h7(f"powershell.exe -ExecutionPolicy Bypass -File '{SYNC}' -UnityProject F:\\T -Apply -Force"), 2, '-Force')
+expect('H7 cmd.exe /c HB_Chat.bat', h7("cmd.exe /c 'F:\\AI\\X\\HB_Chat\\HB_Chat.bat'"), 2, '사용자용')
+expect('H7 powershell -Command 속 & Sync -Force', h7(f'powershell -Command "& \'{SYNC}\' -Apply -Force"'), 2, '-Force')
+expect('H7 bash -c 속 bat', h7("bash -c '/f/AI/X/HB_Chat/HB_Chat.bat'"), 2, '사용자용')
+expect('H7 iex 속 dotnet run', h7(f'iex "dotnet run --project {DESK}"', tool='PowerShell'), 2, '데스크톱')
+expect('H7 env 뒤 dotnet run', h7(f'env FOO=1 dotnet run --project {CHAT}'), 2, '--urls 없이')
+expect('H7 nohup dotnet run', h7(f'nohup dotnet run --project {CHAT} &'), 2, '--urls 없이')
+expect('H7 Start-Process -ArgumentList 한 덩어리', h7(f"Start-Process dotnet -ArgumentList 'run --project {DESK}'", tool='PowerShell'), 2, '데스크톱')
+expect('H7 Start-Process -ArgumentList 쉼표', h7(f"Start-Process dotnet -ArgumentList 'run','--project','{DESK}'", tool='PowerShell'), 2, '데스크톱')
+expect('H7 bash heredoc 본문 속 bat', h7("bash <<'EOF'\n/f/AI/X/HB_Chat/HB_Chat.bat\nEOF"), 2, '사용자용')
+expect('H7 here-string | powershell -Command -', h7("@'\ndotnet run --project F:/AI/X/HB_Chat/src/HB.Chat.Desktop\n'@ | powershell -Command -", tool='PowerShell'), 2, '데스크톱')
+expect('H7 확장자 없는 HB_Chat', h7('cmd /c F:\\AI\\X\\HB_Chat\\HB_Chat', tool='PowerShell'), 2, '사용자용')
+expect('H7 감싸개 폴더 인자는 대상 아님 (cmd dir)', h7('cmd /c dir F:\\AI\\X\\Orchestration\\HB_Orchestration', tool='PowerShell'), 0)
+expect('H7 감싸개 폴더 인자는 대상 아님 (-File 뒤 인자)', h7('powershell -File build.ps1 -Root F:\\AI\\X\\HB_Orchestration', tool='PowerShell'), 0)
+expect('H7 Start-Process explorer 폴더', h7(f"Start-Process explorer '{DESK}'", tool='PowerShell'), 0)
+expect('H7 powershell -EncodedCommand', h7('powershell -EncodedCommand ZABpAHIA'), 2, 'EncodedCommand')
+expect('H7 --urls 여러 번 (마지막 5290)', h7(f'dotnet run --project {DASH} --urls http://localhost:5299 --urls http://localhost:5290', tool='PowerShell'), 2, '사용자 포트')
+expect('H7 --urls :05290', h7(f'dotnet run --project {DASH} --urls http://localhost:05290', tool='PowerShell'), 2, '사용자 포트')
+expect('H7 ASPNETCORE_URLS만은 근거 아님', h7(f'ASPNETCORE_URLS=http://localhost:5299 dotnet run --project {DASH}'), 2, '--urls 없이')
+expect('H7 다른 조각의 ASPNETCORE_URLS', h7(f'ASPNETCORE_URLS=http://localhost:5299 true; dotnet run --project {DASH}'), 2, '--urls 없이')
+expect('H7 다른 조각의 Chat__DataDir', h7(f'export Chat__DataDir=/tmp/d; dotnet run --project {CHAT} -- --urls=http://localhost:5291'), 2, 'DataDir')
+expect('H7 빈 --Chat:DataDir=', h7(f'dotnet run --project {CHAT} -- --urls=http://localhost:5299 --Chat:DataDir='), 2, 'DataDir')
+expect('H7 --Chat:DataDir 값 따로', h7(f'dotnet run --project {CHAT} -- --urls=http://localhost:5299 --Chat:DataDir /tmp/d'), 0)
+expect('H7 --project . (데스크톱 폴더)', h7('( cd /f/AI/X/HB_Chat/src/HB.Chat.Desktop && dotnet run --project . )'), 2, '데스크톱')
+expect('H7 --project a/../HB.Chat.Desktop', h7('dotnet run --project /f/AI/X/HB_Chat/src/HB.Chat/../HB.Chat.Desktop'), 2, '데스크톱')
+expect('H7 dotnet watch만', h7(f'dotnet watch --project {CHAT}'), 2, '--urls 없이')
+expect('H7 dotnet 앱.dll', h7('dotnet /f/AI/X/bin/HB.Chat.dll'), 2, '--urls 없이')
+expect('H7 dotnet exec 대시보드 시험 포트', h7('dotnet exec /f/AI/X/bin/HB.Orchestration.Dashboard.dll --urls http://localhost:5299'), 0)
+expect('H7 dotnet run -p 프로젝트', h7(f'dotnet run -p {CHAT}'), 2, '--urls 없이')
+expect('H7 dotnet run -p:속성은 프로젝트 아님', h7('dotnet run -p:Configuration=Release', cwd='C:\\Users\\x\\AppData\\Local\\Temp\\idx'), 0)
+expect('H7 서브셸 변수 cd 뒤 dotnet run', h7('P=/f/AI/X/HB_Chat/src/HB.Chat; ( cd "$P" && dotnet run )'), 2, '풀 수 없어')
+# 보안 재리뷰 5c04b8aca1 반영
+expect('H7 bash -c 글 속 묶음 뒤 실행', h7("bash -c 'ls; /f/AI/X/HB_Chat/HB_Chat.bat'"), 2, '사용자용')
+expect('H7 powershell -Command 글 속 묶음 뒤 Sync -Force', h7(f'powershell -Command "Get-Date; & \'{SYNC}\' -Apply -Force"'), 2, '-Force')
+expect('H7 cmd /c 글 속 & 뒤 실행', h7('cmd /c "dir & F:\\AI\\X\\HB_Chat\\HB_Chat.bat"', tool='PowerShell'), 2, '사용자용')
+expect('H7 감싸개 너무 깊음', h7('nohup env nohup env nohup env dotnet --info'), 2, '너무 깊게')
+expect('H7 Start-Process -WorkingDirectory 데스크톱', h7(f"Start-Process dotnet -ArgumentList 'run' -WorkingDirectory '{DESK}'", tool='PowerShell'), 2, '데스크톱')
+expect('H7 env -C 데스크톱', h7('env -C /f/AI/X/HB_Chat/src/HB.Chat.Desktop dotnet run'), 2, '데스크톱')
+expect('H7 bash -c 글 속 cd 뒤 dotnet run', h7("bash -c 'cd /f/AI/X/HB_Chat/src/HB.Chat.Desktop && dotnet run'"), 2, '데스크톱')
+expect('H7 -p 드라이브 경로', h7(f'dotnet run -p {DESK}', tool='PowerShell'), 2, '데스크톱')
+expect('H7 -p 이름=값 속성은 프로젝트 아님', h7('dotnet run -p Configuration=Release', cwd='C:\\Users\\x\\AppData\\Local\\Temp\\idx'), 0)
+expect('H7 powershell -enco 줄임', h7('powershell -enco ZABpAHIA'), 2, 'EncodedCommand')
+expect('H7 powershell -ex Bypass는 EncodedCommand 아님', h7('powershell -ex Bypass -File build.ps1'), 0)
+
+# ── commit_notice (PostToolUse) ──
+repo9 = tempfile.mkdtemp(prefix='hb-notice-')
+try:
+    def g9(*args: str) -> None:
+        subprocess.run(['git', '-C', repo9, *args], check=True, capture_output=True)
+
+    def notice9(cmd: str, cwd: str = repo9, tool: str = 'Bash') -> tuple[int, str]:
+        payload = {'tool_name': tool, 'tool_input': {'command': cmd}, 'cwd': cwd}
+        r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'commit_notice.py')], input=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                           capture_output=True)
+        return r.returncode, r.stdout.decode('utf-8', 'replace').strip()
+
+    def commit9(rel: str, msg: str = 'x') -> None:
+        p = os.path.join(repo9, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, 'a', encoding='utf-8').write('x\n')
+        g9('add', '-A')
+        g9('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', msg)
+
+    g9('init', '-q')
+    commit9('Orch/tools/Sync-ProjectFiles.ps1')
+    commit9('Orch/tools/sync-targets.local.txt')
+    expect('알림 project-files 밖 커밋은 조용', (0, notice9('git commit -m x')[1] or 'empty'), 0, 'empty')
+    commit9('Orch/project-files/.claude/scripts/한글.py')
+    expect('알림 project-files 커밋 (따옴표 경로)', notice9('git add -A && git commit -q -F - <<\'EOF\'\nmsg\nEOF'), 0, "Sync-ProjectFiles.ps1' -All")
+    out9 = notice9('git commit -m x')[1]
+    expect('알림 파일 이름은 싣지 않고 개수만 · UTF-8', (0, 'ok' if '한글.py' not in out9 and '파일 1개' in out9 else out9), 0, 'ok')
+    expect('알림 git -C', notice9(f'git -C "{repo9}" commit -m x', cwd=tempfile.gettempdir()), 0, '[커밋 알림]')
+    expect('알림 PowerShell', notice9('git commit -m x', tool='PowerShell'), 0, '[커밋 알림]')
+    expect('알림 commit 없는 명령', (0, notice9('git log -1')[1] or 'empty'), 0, 'empty')
+    commit9('Other/project-files/a.md')  # 같은 폴더에 tools/Sync-ProjectFiles.ps1이 없음
+    expect('알림 Sync 없는 project-files는 조용', (0, notice9('git commit -m x')[1] or 'empty'), 0, 'empty')
+    commit9('NoList/tools/Sync-ProjectFiles.ps1')
+    commit9('NoList/project-files/a.md')  # 대상 목록(sync-targets.local.txt)이 없는 받은 저장소 모양
+    expect('알림 대상 목록 없는 Sync는 조용', (0, notice9('git commit -m x')[1] or 'empty'), 0, 'empty')
+    future_env = dict(os.environ, GIT_COMMITTER_DATE='2099-01-01T00:00:00')
+    open(os.path.join(repo9, 'Orch', 'project-files', 'f.md'), 'w').write('x')
+    subprocess.run(['git', '-C', repo9, 'add', '-A'], check=True, capture_output=True)
+    subprocess.run(['git', '-C', repo9, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'future'], check=True, capture_output=True, env=future_env)
+    expect('알림 미래 시각 HEAD는 조용', (0, notice9('git commit -m x')[1] or 'empty'), 0, 'empty')
+    commit9("Q'x/tools/Sync-ProjectFiles.ps1")
+    commit9("Q'x/tools/sync-targets.local.txt")
+    commit9("Q'x/project-files/a.md")
+    out9 = notice9('git commit -m x')[1]
+    expect('알림 경로에 작은따옴표면 명령을 적지 않음', (0, 'ok' if '셸 제어 글자' in out9 and '-File' not in out9 else out9), 0, 'ok')
+    old_env = dict(os.environ, GIT_COMMITTER_DATE='2020-01-01T00:00:00')
+    p = os.path.join(repo9, 'Orch', 'project-files', 'c.md')
+    open(p, 'w').write('x')
+    subprocess.run(['git', '-C', repo9, 'add', '-A'], check=True, capture_output=True)
+    subprocess.run(['git', '-C', repo9, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'old'], check=True, capture_output=True, env=old_env)
+    expect('알림 오래된 HEAD는 조용 (커밋 실패 등)', (0, notice9('git commit -m x')[1] or 'empty'), 0, 'empty')
+    expect('알림 저장소 아님은 조용', (0, notice9('git commit -m x', cwd=tempfile.gettempdir())[1] or 'empty'), 0, 'empty')
+    expect('알림 깨진 입력도 exit 0', (subprocess.run([sys.executable, '-I', os.path.join(HERE, 'commit_notice.py')], input=b'{', capture_output=True).returncode, ''), 0)
+finally:
+    shutil.rmtree(repo9, ignore_errors=True)
+
+# ── H8 plan_ref_guard ──
+ROOT8 = 'F:\\AI\\Proj' if os.name == 'nt' else '/proj'
+env8 = dict(os.environ, CLAUDE_PROJECT_DIR=ROOT8)
+
+
+def h8(tool: str, ti: dict, cwd: str = ROOT8) -> tuple[int, str]:
+    return run('plan_ref_guard.py', {'tool_name': tool, 'tool_input': ti, 'cwd': cwd}, env8)
+
+
+def at(*parts: str) -> str:
+    return os.path.join(ROOT8, *parts)
+
+
+REF8 = 'docs/plans/2026-11-07_훅-추가.md'
+expect('H8 코드 주석에 계획서 경로', h8('Write', {'file_path': at('src', 'a.py'), 'content': f'# 이유는 {REF8} 참고\n'}), 2, '[계획서 참조 차단]')
+expect('H8 역슬래시 작업 로그 경로', h8('Edit', {'file_path': at('README.md'), 'old_string': 'a', 'new_string': 'Orchestration\\docs\\worklog\\2026-11-05_x.md'}), 2)
+expect('H8 MultiEdit', h8('MultiEdit', {'file_path': at('.claude', 'commands', 'x.md'), 'edits': [{'old_string': 'a', 'new_string': 'b'}, {'old_string': 'c', 'new_string': REF8}]}), 2)
+expect('H8 NotebookEdit', h8('NotebookEdit', {'notebook_path': at('n.ipynb'), 'new_source': REF8}), 2)
+expect('H8 상대 경로 파일', h8('Write', {'file_path': 'src/b.cs', 'content': f'// {REF8}'}), 2)
+expect('H8 규칙 글 docs/plans/…', h8('Edit', {'file_path': at('CLAUDE.md'), 'old_string': 'a', 'new_string': '("계획서 …", `docs/plans/…`)'}), 0)
+expect('H8 규칙 글 YYYY-MM-DD 꼴', h8('Write', {'file_path': at('.claude', 'commands', 'record-rules.md'), 'content': '`docs/plans/YYYY-MM-DD_제목.md`'}), 0)
+expect('H8 docs 안 계획서 · 색인', h8('Write', {'file_path': at('Orchestration', 'X', 'docs', 'worklog.md'), 'content': f'[계획서]({REF8})'}), 0)
+expect('H8 review_tmp 안', h8('Write', {'file_path': at('review_tmp', 'p.py'), 'content': REF8}), 0)
+expect('H8 프로젝트 밖 (메모리)', h8('Write', {'file_path': 'C:\\Users\\x\\.claude\\memory\\m.md' if os.name == 'nt' else '/home/x/m.md', 'content': REF8}), 0)
+expect('H8 이미 있던 경로를 고침', h8('Edit', {'file_path': at('src', 'a.py'), 'old_string': f'# {REF8} 참고', 'new_string': f'# {REF8} 참고함'}), 0)
+expect('H8 경로 없는 글', h8('Write', {'file_path': at('src', 'a.py'), 'content': 'print(1)'}), 0)
+expect('H8 다른 도구는 무시', h8('Read', {'file_path': at('src', 'a.py')}), 0)
+expect('H8 깨진 입력은 막음', (lambda r: (r.returncode, r.stderr.decode('utf-8', 'replace')))(subprocess.run([sys.executable, '-I', os.path.join(HERE, 'plan_ref_guard.py')], input=b'{', capture_output=True, env=env8)), 2)
+
+
+# ── 경고 훅 공통: 상태 · 기록은 임시 폴더로 ──
+STATE = tempfile.mkdtemp(prefix='hb-hookstate-')
+
+
+def run_out(script: str, payload: dict, env: dict | None = None) -> tuple[int, str]:
+    """(종료 코드, stdout) — 경고 훅은 stdout JSON으로 알린다."""
+    r = subprocess.run([sys.executable, '-I', os.path.join(HERE, script)], input=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+                       capture_output=True, env=env)
+    return r.returncode, r.stdout.decode('utf-8', 'replace').strip()
+
+
+def warned(kind: str) -> int:
+    try:
+        with open(os.path.join(STATE, 'hook_warnings.jsonl'), encoding='utf-8') as f:
+            return sum(1 for l in f if json.loads(l)['kind'] == kind)
+    except OSError:
+        return 0
+
+
+def expect_true(name: str, cond: bool, detail: str = '') -> None:
+    global ok
+    ok &= cond
+    print(('PASS' if cond else 'FAIL'), name, detail[:140])
+
+
+try:
+    # ── H9 text_guard ──
+    LS, PS2 = chr(0x2028), chr(0x2029)
+
+    def h9(tool: str, ti: dict) -> tuple[int, str]:
+        return run('text_guard.py', {'tool_name': tool, 'tool_input': ti})
+
+    expect('H9 Write에 U+2028', h9('Write', {'file_path': 'a.cs', 'content': f'var s = "a{LS}b";'}), 2, '[글자 차단]')
+    expect('H9 Edit에 U+2029', h9('Edit', {'file_path': 'a.md', 'old_string': 'a', 'new_string': f'a{PS2}'}), 2)
+    expect('H9 MultiEdit 둘째', h9('MultiEdit', {'file_path': 'a.md', 'edits': [{'old_string': 'a', 'new_string': 'b'}, {'old_string': 'c', 'new_string': LS}]}), 2)
+    expect('H9 NotebookEdit', h9('NotebookEdit', {'notebook_path': 'n.ipynb', 'new_source': LS}), 2)
+    expect('H9 Bash 명령', h9('Bash', {'command': f"printf '{LS}' > x"}), 2)
+    expect('H9 PowerShell 명령', h9('PowerShell', {'command': f"Set-Content x '{LS}'"}), 2)
+    expect('H9 이미 있던 문자를 지우는 Edit', h9('Edit', {'file_path': 'a.md', 'old_string': f'a{LS}b', 'new_string': 'ab'}), 0)
+    expect('H9 이미 있던 문자를 그대로 두는 Edit', h9('Edit', {'file_path': 'a.md', 'old_string': f'a{LS}b', 'new_string': f'a{LS}c'}), 0)
+    expect('H9 MultiEdit 한쪽은 지우고 다른 쪽은 넣음', h9('MultiEdit', {'file_path': 'a.md', 'edits': [
+        {'old_string': f'x{LS}', 'new_string': 'x'}, {'old_string': 'y', 'new_string': f'y{LS}'}]}), 2)
+    BOM9 = chr(0xFEFF)
+    expect('H9 Write 글 중간 U+FEFF', h9('Write', {'file_path': 'a.py', 'content': f"x = s.lstrip('{BOM9}')\n"}), 2, '[글자 차단]')
+    expect('H9 Edit 새 U+FEFF', h9('Edit', {'file_path': 'a.py', 'old_string': 'a', 'new_string': f'a{BOM9}'}), 2)
+    expect('H9 Bash 명령 U+FEFF', h9('Bash', {'command': f'echo {BOM9}x'}), 2)
+    expect('H9 Write 파일 맨 앞 BOM은 통과', h9('Write', {'file_path': 'a.cs', 'content': f'{BOM9}using System;\n'}), 0)
+    expect('H9 Edit 맨 앞이어도 새 U+FEFF는 막음', h9('Edit', {'file_path': 'a.cs', 'old_string': 'a', 'new_string': f'{BOM9}a'}), 2)
+    expect('H9 "chr(0xFEFF)" 글자는 통과', h9('Write', {'file_path': 'a.py', 'content': 'BOM = chr(0xFEFF)  # U+FEFF'}), 0)
+    expect('H9 "U+2028" 글자는 통과', h9('Write', {'file_path': 'a.md', 'content': 'U+2028 · (char)0x2028 · chr(0x2028)'}), 0)
+    expect('H9 다른 도구는 무시', h9('Read', {'file_path': LS}), 0)
+    expect('H9 깨진 입력은 막음', (lambda r: (r.returncode, r.stderr.decode('utf-8', 'replace')))(subprocess.run([sys.executable, '-I', os.path.join(HERE, 'text_guard.py')], input=b'{', capture_output=True)), 2)
+
+    # ── H3 확장: 결함 리뷰 context의 요청 · 계획서 (경고만) ──
+    proj3 = tempfile.mkdtemp(prefix='hb-h3ctx-')
+    env3 = dict(os.environ, CLAUDE_PROJECT_DIR=proj3, HB_ORCH_HOOK_STATE_DIR=STATE)
+
+    def h3c(mode: str, paths: list[str]) -> tuple[int, str]:
+        return run_out('run_mode_guard.py', {'tool_name': 'mcp__hb-orchestration__run_mode', 'tool_input': {
+            'mode': mode, 'input': 'x', 'reason': '이유', 'context': [{'path': p, 'startLine': 1, 'endLine': 9} for p in paths]}}, env3)
+
+    before = warned('review-origin-context')
+    code, out = h3c('sub_self', ['src/a.cs', 'Orchestration/X/docs/plans/2026-11-20_x.md'])
+    expect_true('H3 sub_self context에 계획서 → 경고 · 통과', code == 0 and '[H3 경고]' in out and 'additionalContext' in out, out)
+    code, out = h3c('perf_main', ['docs\\worklog\\2026-11-20_x.md'])
+    expect_true('H3 perf_main 역슬래시 작업 로그 → 경고', code == 0 and '[H3 경고]' in out, out)
+    code, out = h3c('review', ['docs/preflight/x/request.md'])
+    expect_true('H3 review request.md → 경고', code == 0 and '[H3 경고]' in out, out)
+    expect_true('H3 경고 기록 3줄', warned('review-origin-context') == before + 3, str(warned('review-origin-context')))
+    for mode in ('design_main', 'preflight_p1', 'sub_direction', 'work_order_main'):
+        code, out = h3c(mode, ['docs/plans/2026-11-20_x.md'])
+        expect_true(f'H3 {mode}는 원문 넣어도 조용', code == 0 and out == '', out)
+    code, out = h3c('sub_self', ['src/request.md.bak', 'src/myrequest.md', 'docs/plansX/a.md'])
+    expect_true('H3 비슷한 이름은 조용', code == 0 and out == '', out)
+    code, out = run_out('run_mode_guard.py', {'tool_name': 'mcp__hb-orchestration__run_mode', 'tool_input': {
+        'mode': 'review', 'input': 'x', 'reason': '이유', 'context': '{깨진'}}, env3)
+    expect_true('H3 경고 검사가 실패해도 막지 않음 (review · 깨진 context)', code == 0, out)
+
+    # ── H10 subagent_result_check · H11 stop_check ──
+    proj11 = tempfile.mkdtemp(prefix='hb-h11-')
+    verdicts = os.path.join(STATE, 'verdicts.jsonl')
+    env11 = dict(os.environ, CLAUDE_PROJECT_DIR=proj11, HB_ORCH_HOOK_STATE_DIR=STATE, HB_ORCH_VERDICTS_PATH=verdicts)
+    GOOD = '## 지적\n문제 없음\n\n## 자료 부족\n\n## 읽은 파일\n- subagent_in/r/a.cs:1-9\n\n## 비고\n'
+
+    def h10(agent: str, text: str, session: str = 's1') -> tuple[int, str]:
+        return run_out('subagent_result_check.py', {'hook_event_name': 'SubagentStop', 'session_id': session, 'agent_type': agent,
+                                                    'agent_id': 'a1', 'last_assistant_message': text}, env11)
+
+    def h11(session: str = 's1', active: bool = False, bg: list | None = None, transcript: str = '') -> tuple[int, str]:
+        return run_out('stop_check.py', {'hook_event_name': 'Stop', 'session_id': session, 'stop_hook_active': active,
+                                         'background_tasks': bg or [], 'transcript_path': transcript, 'cwd': proj11}, env11)
+
+    expect('H10 형식 맞음은 조용', h10('self-reviewer', GOOD), 0)
+    expect_true('H11 알릴 것 없으면 조용', h11() == (0, ''), str(h11()))
+    expect('H10 요약만 (## 읽은 파일 없음)', h10('perf-reviewer', '## 지적\n- C1 x'), 0)
+    code, out = h11()
+    expect_true('H11 형식 위반을 턴 끝에 알림', code == 0 and '"decision": "block"' in out and 'perf-reviewer' in out, out)
+    expect_true('H11 같은 위반은 한 번만 (쌓인 것 비움)', h11() == (0, ''), str(h11()))
+    expect('H10 폴더 밖 읽기', h10('direction-reviewer', GOOD.replace('subagent_in/r/a.cs', 'F:/AI/x.cs')), 0)
+    expect('H10 evidence 요약 절 없음', h10('evidence-collector', '| R1 | 있음 |\n\n## 읽은 파일\n- subagent_in/r/a.cs:1\n'), 0)
+    expect('H10 evidence 맞음', h10('evidence-collector', '| R1 | 있음 |\n\n## 읽은 파일\n- subagent_in/r/a.cs:1\n\n## 요약\n있음 1', 's9'), 0)
+    expect('H10 대상 아닌 서브에이전트', h10('web-searcher', '아무거나', 's9'), 0)
+    code, out = h11(active=True)
+    expect_true('H11 stop_hook_active면 조용 (고리 없음)', (code, out) == (0, ''), out)
+    code, out = h11()
+    expect_true('H11 위반 둘을 한 번에', code == 0 and 'direction-reviewer' in out and 'evidence-collector' in out, out)
+    expect_true('H11 대상 아님 · 맞음은 쌓이지 않음', h11('s9') == (0, ''), str(h11('s9')))
+    expect_true('H10 · H11 경고 기록', warned('subagent-format') == 3, str(warned('subagent-format')))
+
+    trdir = tempfile.mkdtemp(prefix='hb-h11tr-')
+
+    def transcript(rows: list[dict], started: float | None = None) -> str:
+        """세션 기록. 첫 줄은 세션 시작 시각(기본: 1분 전)."""
+        path = os.path.join(trdir, f'tr{len(os.listdir(trdir))}.jsonl')
+        when = datetime.datetime.fromtimestamp(started if started is not None else datetime.datetime.now().timestamp() - 60,
+                                               datetime.timezone.utc)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(json.dumps({'type': 'user', 'timestamp': when.isoformat().replace('+00:00', 'Z')}) + '\n')
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + '\n')
+        return path
+
+    old_dir = os.path.join(proj11, 'review_tmp', 'old-probe')
+    os.makedirs(old_dir)
+    os.utime(old_dir, (0, 0))  # 세션보다 오래된 것 (다른 세션 · 오래 둔 실측)
+    tr0 = transcript([])
+    expect_true('H11 세션 전부터 있던 것은 말 안 함', h11('s2', transcript=tr0) == (0, ''), str(h11('s2', transcript=tr0)))
+    os.makedirs(os.path.join(proj11, 'review_tmp', 'x'))
+    open(os.path.join(proj11, 'review_tmp', 'x', 'a.diff'), 'w').close()
+    code, out = h11('s2', bg=[{'id': 'b1'}], transcript=tr0)
+    expect_true('H11 백그라운드가 돌면 남은 폴더는 말 안 함', (code, out) == (0, ''), out)
+    code, out = h11('s2', transcript=tr0)
+    expect_true('H11 이 세션에서 만든 review_tmp 남음', code == 0 and 'review_tmp/에 x' in out and 'old-probe' not in out, out)
+    expect_true('H11 같은 남음은 세션에 한 번만', h11('s2', transcript=tr0) == (0, ''), str(h11('s2', transcript=tr0)))
+    code, out = h11('s3', transcript=tr0)
+    expect_true('H11 다른 세션은 다시 알림', code == 0 and 'review_tmp/' in out, out)
+    expect_true('H11 세션 시작을 모르면 남은 폴더는 말 안 함', h11('s3b') == (0, ''), str(h11('s3b')))
+
+    def use(i: str, name: str, inp: dict) -> dict:
+        return {'type': 'assistant', 'message': {'role': 'assistant', 'content': [{'type': 'tool_use', 'id': i, 'name': name, 'input': inp}]}}
+
+    def res(i: str, text: str, as_list: bool = False) -> dict:
+        content = [{'type': 'text', 'text': text}] if as_list else text
+        return {'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': i, 'content': content}]}}
+
+    def note(text: str) -> dict:
+        return {'type': 'user', 'message': {'role': 'user', 'content': text}}
+
+    RM, RV = 'mcp__hb-orchestration__run_mode', 'mcp__hb-orchestration__record_verdicts'
+    shutil.rmtree(os.path.join(proj11, 'review_tmp'))
+    A, B, C, D, E, F, G, H = (f'{c * 9}{i}' for i, c in enumerate('abcdefab', 1))
+    BG = 'MCP tool "mcp__hb-orchestration__run_mode" is still running after 120s. It was moved to the background as task {}.'
+    tr = transcript([use('t1', RM, {'mode': 'review_main'}), res('t1', f'runId: {A}\n### 1. x\n1-F1 [high] a.cs:3 문제', True),
+                     use('t2', RM, {'mode': 'design_lite'}), res('t2', f'runId: {B}\n### 1. x\n의견만'),
+                     use('t3', RM, {'mode': 'sub_self'}), res('t3', f'runId: {C}\n자료 요청 1-N1: 호출부'),
+                     use('t4', RM, {'mode': 'sub_self'}), res('t4', f'runId: {D}\n1-F2 x'),
+                     use('t5', RV, {'runId': D, 'items': []}), res('t5', '기록 2건'),
+                     # 백그라운드로 넘어간 실행 — 결과는 나중 user 문자열의 task-notification
+                     use('t6', RM, {'mode': 'review_high'}), res('t6', BG.format('bgtask1')),
+                     note(f'<task-notification>\n<task-id>bgtask1</task-id>\n<status>completed</status>\n<result>\nrunId: {E}\n### 1. x\n1-F3 y\n</result>\n</task-notification>'),
+                     # 큰 결과 — persisted 미리보기
+                     use('t7', RM, {'mode': 'perf_high'}), res('t7', f'<persisted-output>\nOutput too large. Full output saved to: x.txt\n\nPreview (first 2KB):\nrunId: {F}\n### 1. x\n1-F1 z'),
+                     # 판정 기록이 실패한 실행 — 판정으로 세지 않는다
+                     use('t8', RM, {'mode': 'sub_security'}), res('t8', f'runId: {G}\n1-F1 w'),
+                     use('t9', RV, {'runId': G, 'items': []}), res('t9', '[판정 기록 불가] verdict 값이 틀림'),
+                     # 머리말이 첫 줄이 아닌 결과는 실행으로 보지 않는다 (본문에 인용된 runId)
+                     use('t10', RM, {'mode': 'sub_self'}), res('t10', f'[reason 필요] … runId: {H}\n1-F1')])
+    with open(verdicts, 'w', encoding='utf-8') as f:
+        f.write(json.dumps({'runId': C, 'verdict': 'supplied'}) + '\n')
+    code, out = h11('s4', transcript=tr)
+    expect_true('H11 판정 없는 지적 실행만 알림', code == 0 and f'{A}(review_main)' in out and B not in out
+                and C not in out and D not in out and H not in out, out)
+    expect_true('H11 백그라운드 알림으로 온 실행', f'{E}(review_high)' in out, out)
+    expect_true('H11 큰 결과 미리보기 실행', f'{F}(perf_high)' in out, out)
+    expect_true('H11 판정 기록이 실패한 실행은 판정 없음', f'{G}(sub_security)' in out, out)
+    expect_true('H11 판정 알림도 세션에 한 번', h11('s4', transcript=tr) == (0, ''), str(h11('s4', transcript=tr)))
+    expect_true('H11 기록 없는 transcript는 조용', h11('s5', transcript=os.path.join(proj11, 'none.jsonl')) == (0, ''), '')
+    with open(tr, 'ab') as f:
+        f.write(bytes([0xFF, 0xFE]) + b'\n')  # 깨진 바이트 줄이 있어도 앞 계산 · H10 pending을 잃지 않는다
+    h10('perf-reviewer', '요약만', 's6')
+    code, out = h11('s6', transcript=tr)
+    expect_true('H11 깨진 기록 줄이 있어도 pending 알림', code == 0 and 'perf-reviewer' in out and A in out, out)
+
+    # H10: HB_Chat(Agent SDK)은 보고를 SubagentHandback 도구로 넘긴다 — last_assistant_message가 빔
+    def agent_tr(message: str) -> str:
+        return transcript([{'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+            {'type': 'tool_use', 'id': 'h1', 'name': 'SubagentHandback', 'input': {'message': message}}]}}])
+
+    before = warned('subagent-format')
+    run_out('subagent_result_check.py', {'hook_event_name': 'SubagentStop', 'session_id': 's7', 'agent_type': 'self-reviewer', 'agent_id': 'a2',
+                                         'last_assistant_message': '', 'agent_transcript_path': agent_tr(GOOD)}, env11)
+    expect_true('H10 도구로 넘긴 보고가 맞으면 조용', warned('subagent-format') == before, str(warned('subagent-format')))
+    run_out('subagent_result_check.py', {'hook_event_name': 'SubagentStop', 'session_id': 's7', 'agent_type': 'self-reviewer', 'agent_id': 'a3',
+                                         'last_assistant_message': '', 'agent_transcript_path': agent_tr('## 지적\n- C1 요약')}, env11)
+    expect_true('H10 도구로 넘긴 보고의 형식 위반', warned('subagent-format') == before + 1, str(warned('subagent-format')))
+
+    # ── H12 · H13 record_check ──
+    proj12 = tempfile.mkdtemp(prefix='hb-h12-')
+    env12 = dict(os.environ, CLAUDE_PROJECT_DIR=proj12, HB_ORCH_HOOK_STATE_DIR=STATE)
+
+    def h12(tool: str, ti: dict) -> tuple[int, str]:
+        return run_out('record_check.py', {'tool_name': tool, 'tool_input': ti, 'cwd': proj12}, env12)
+
+    FULL = '\n'.join(f'## {s}\n내용\n' for s in ['요약', '배경', '계획', '버린 대안과 이유', '위험', '테스트', '실제 확인', '사용자에게 물을 것 (없음)'])
+    plan12 = os.path.join(proj12, 'docs', 'plans', '2026-11-20_x.md')
+    expect_true('H12 계획서 절 다 있음은 조용', h12('Write', {'file_path': plan12, 'content': '# x\n\n' + FULL}) == (0, ''), '')
+    code, out = h12('Write', {'file_path': plan12, 'content': FULL.replace('## 위험', '## 위험하지 않음').replace('## 테스트\n', '')})
+    expect_true('H12 계획서 절 빠짐 (테스트)', code == 0 and '[H12 경고]' in out and '테스트' in out, out)
+    expect_true('H12 계획서 Edit은 보지 않음', h12('Edit', {'file_path': plan12, 'old_string': 'a', 'new_string': '## 결정\n'}) == (0, ''), '')
+    log12 = os.path.join(proj12, 'docs', 'worklog', '2026-11-20_x.md')
+    expect_true('H12 로그 첫 줄 링크', h12('Write', {'file_path': log12, 'content': '계획서: [x](../plans/2026-11-20_x.md)\n'}) == (0, ''), '')
+    code, out = h12('Write', {'file_path': log12, 'content': '# 작업 로그\n계획서: [x](../plans/x.md)'})
+    expect_true('H12 로그 첫 줄에 링크 없음', code == 0 and '[H12 경고]' in out and '첫 줄' in out, out)
+    expect_true('H12 _archive_ 로그는 조용', h12('Write', {'file_path': os.path.join(proj12, 'docs', 'worklog', '_archive_~1.md'), 'content': '# x'}) == (0, ''), '')
+    def written(path: str, tool: str, ti: dict, disk: str) -> tuple[int, str]:
+        """PostToolUse: 도구가 쓴 뒤의 디스크 내용을 만들어 두고 부른다."""
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(disk)
+        return h12(tool, dict(ti, file_path=path))
+
+    mist = os.path.join(proj12, 'MISTAKES.md')
+    HEAD12 = '# x\n\n<!--\n서식: 한 줄에 하나\n- 예시 줄은 항목이 아니다 (YYYY-MM-DD, 출처)\n-->\n\n'
+    good = '- 하지 말 것 → 대신 할 것 (2026-11-20, 사용자 지적)'
+    expect_true('H12 실수 서식 맞음', written(mist, 'Edit', {'old_string': 'a', 'new_string': good}, HEAD12 + good + '\n') == (0, ''), '')
+    expect_true('H12 주석 안 예시 줄은 항목 아님 (Write)', written(mist, 'Write', {'content': HEAD12 + good + '\n'}, HEAD12 + good + '\n') == (0, ''), '')
+    code, out = written(mist, 'Edit', {'old_string': 'a', 'new_string': '- 날짜 없는 실수 → 고침'}, HEAD12 + '- 날짜 없는 실수 → 고침\n')
+    expect_true('H12 실수 서식 틀림', code == 0 and '실수 목록' in out, out)
+    sub_m = os.path.join(proj12, '.claude', 'mistakes', 'self-reviewer.md')
+    body = '# x\n\n<!--\n서식\n-->\n- 화살표 없음 (2026-11-20, x)\n'
+    code, out = written(sub_m, 'Write', {'content': body}, body)
+    expect_true('H12 서브에이전트 실수 서식 틀림', code == 0 and '실수 목록' in out, out)
+    expect_true('H12 다른 md는 조용', h12('Write', {'file_path': os.path.join(proj12, 'README.md'), 'content': '- 아무 줄'}) == (0, ''), '')
+
+    agents12 = os.path.join(proj12, '.claude', 'agents')
+    os.makedirs(agents12)
+    bad_agent = os.path.join(agents12, 'x-reviewer.md')
+    open(bad_agent, 'w', encoding='utf-8').write('---\nname: x-reviewer\ndescription: x\n---\n본문\n')
+    code, out = h12('Write', {'file_path': bad_agent, 'content': '…'})
+    expect_true('H13 tools 없는 정의 → 경고', code == 0 and '[H13 경고]' in out, out)
+    open(bad_agent, 'w', encoding='utf-8').write('---\nname: x-reviewer\ndescription: x\ntools: Read, Grep, Glob\nmodel: sonnet\n---\n본문\n')
+    expect_true('H13 맞는 정의는 조용', h12('Edit', {'file_path': bad_agent, 'old_string': 'a', 'new_string': 'b'}) == (0, ''), '')
+    expect_true('H12 · H13 경고 기록', warned('plan-sections') == 1 and warned('worklog-link') == 1 and warned('mistake-format') == 2
+                and warned('agents-check') == 1, '')
+    expect_true('경고 훅 깨진 입력은 조용히 통과', all(subprocess.run([sys.executable, '-I', os.path.join(HERE, s)], input=b'{', capture_output=True, env=env12).returncode == 0
+                                         for s in ('record_check.py', 'subagent_result_check.py', 'stop_check.py', 'commit_gate.py')), '')
+
+    # ── H14 commit_gate ──
+    repo14 = tempfile.mkdtemp(prefix='hb-gate-')
+    env14 = dict(os.environ, CLAUDE_PROJECT_DIR=repo14, HB_ORCH_HOOK_STATE_DIR=STATE, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t',
+                 GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
+
+    def g14(*args: str) -> None:
+        subprocess.run(['git', '-C', repo14, *args], check=True, capture_output=True, env=env14)
+
+    def put14(rel: str, text: str) -> None:
+        os.makedirs(os.path.dirname(os.path.join(repo14, rel)) or repo14, exist_ok=True)
+        with open(os.path.join(repo14, rel), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+
+    def h14(cmd: str, tool: str = 'Bash', cwd: str | None = None) -> tuple[int, str]:
+        return run_out('commit_gate.py', {'tool_name': tool, 'tool_input': {'command': cmd}, 'cwd': cwd or repo14}, env14)
+
+    g14('init', '-q')
+    g14('config', 'core.autocrlf', 'true')  # 커밋은 CRLF를 LF로 정규화한다 (이 PC의 Git 기본값과 같게)
+    # 스위트 시험: 사본 안 app/value.txt가 줄바꿈까지 'good\n'이면 통과, 아니면 FAIL 줄을 내고 실패
+    put14('check.py', "import sys\nb = open('app/value.txt', 'rb').read()\nok = b == b'good\\n'\nprint('FAIL value=' + repr(b)) if not ok else None\nsys.exit(0 if ok else 1)\n")
+    put14('app/value.txt', 'good\n')
+    put14('docs/x.md', 'x\n')
+    g14('add', '-A')
+    g14('commit', '-q', '-m', 'init')
+    expect_true('H14 설정 없음은 조용', h14('git commit -m x') == (0, ''), '')
+    put14('commit-gate.json', json.dumps({'suites': [{'name': 'app', 'paths': ['app/', 'check.py'], 'run': [[sys.executable, '-I', 'check.py']]}]}))
+    g14('add', 'commit-gate.json')
+    g14('commit', '-q', '-m', 'gate')
+    expect_true('H14 commit 아닌 명령은 조용', h14('git status') == (0, ''), '')
+    put14('docs/x.md', 'y\n')
+    g14('add', 'docs/x.md')
+    expect_true('H14 스위트 밖 파일만이면 조용', h14('git commit -m docs') == (0, ''), '')
+    g14('commit', '-q', '-m', 'docs')
+    put14('app/other.txt', 'o\n')
+    g14('add', 'app/other.txt')
+    code, out = h14('git commit -m "app"')
+    expect_true('H14 스테이지된 스위트 파일 → 시험 통과 알림', code == 0 and '[H14 커밋 게이트]' in out and '통과' in out and 'app' in out, out)
+    code, out = h14('git commit -m "app again"')
+    expect_true('H14 같은 인덱스는 다시 안 돌림', code == 0 and '이미 통과' in out, out)
+    put14('app/value.txt', 'bad\n')  # 작업 트리만 바꿈 (스테이지 안 함)
+    code, out = h14('git commit -m "staged only"')
+    expect_true('H14 작업 트리의 안 올린 변경은 보지 않음', code == 0 and '이미 통과' in out, out)
+    before = warned('commit-gate-fail')
+    code, out = h14('git commit -am "all"')
+    expect_true('H14 commit -a는 작업 트리 판으로 → 실패 경고 (막지 않음)', code == 0 and '[H14 커밋 게이트 경고]' in out and "FAIL value=b'bad" in out, out)
+    expect_true('H14 실패는 경고 기록', warned('commit-gate-fail') == before + 1, str(warned('commit-gate-fail')))
+    code, out = h14('git commit -m x -- app/value.txt')
+    expect_true('H14 경로를 준 commit도 작업 트리 판', code == 0 and "FAIL value=b'bad" in out, out)
+    # 리뷰(f17e01ce58)가 찾은 것
+    code, out = h14('git commit -m x -- "app/value.txt"')
+    expect_true('H14 따옴표 경로 (C3)', code == 0 and "FAIL value=b'bad" in out, out)
+    code, out = h14('git add app/value.txt && git commit -m x')
+    expect_true('H14 같은 호출의 git add를 반영 (C5)', code == 0 and "FAIL value=b'bad" in out, out)
+    code, out = h14('git -C app commit -m x -- value.txt')
+    expect_true('H14 -C 하위 폴더 기준 경로 (C7)', code == 0 and "FAIL value=b'bad" in out, out)
+    code, out = h14('git commit -m x -- value.txt', cwd=os.path.join(repo14, 'app'))
+    expect_true('H14 하위 폴더 cwd 기준 경로 (C7)', code == 0 and "FAIL value=b'bad" in out, out)
+    g14('add', 'app/value.txt')  # 나쁜 값을 스테이지 — 경로를 준 commit에는 안 들어간다
+    put14('app/other.txt', 'o2\n')
+    code, out = h14('git commit -m x -- app/other.txt')
+    expect_true('H14 경로를 준 commit은 다른 스테이지 변경을 빼고 시험 (C4)', code == 0 and '통과' in out and 'FAIL' not in out, out)
+    code, out = h14('git commit -sm "app/other.txt"')
+    expect_true('H14 -sm 메시지는 경로가 아님 (O1)', code == 0 and "FAIL value=b'bad" in out, out)
+    code, out = h14('git commit -m x', 'PowerShell')
+    expect_true('H14 PowerShell git commit', code == 0 and '[H14 커밋 게이트 경고]' in out, out)
+    code, out = h14("git commit -m \"$(cat <<'EOF'\n제목\n\n본문에 git push 글자\nEOF\n)\"")
+    expect_true('H14 heredoc 메시지 commit', code == 0 and 'H14' in out, out)
+    code, out = h14(f'git -C "{repo14}" commit -m x')
+    expect_true('H14 git -C 저장소', code == 0 and 'H14' in out, out)
+    with open(os.path.join(repo14, 'app', 'value.txt'), 'wb') as f:
+        f.write(b'good\r\n')  # 작업 트리는 CRLF — 커밋은 LF로 정규화된다
+    code, out = h14('git commit -am crlf')
+    expect_true('H14 작업 트리 판도 커밋과 같은 정규화 (C8)', code == 0 and '통과' in out and 'FAIL' not in out, out)
+    expect_true('H14 git log --grep commit은 조용 (commit 명령 아님)', h14('git log --grep commit') == (0, ''), '')
+    shutil.rmtree(repo14, ignore_errors=True)
+finally:
+    shutil.rmtree(STATE, ignore_errors=True)
+    for d in ('proj3', 'proj11', 'proj12', 'trdir'):
+        if d in globals():
+            shutil.rmtree(globals()[d], ignore_errors=True)
 
 print('ALL', ok)
 sys.exit(0 if ok else 1)

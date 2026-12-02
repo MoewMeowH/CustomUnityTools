@@ -5,6 +5,9 @@
       "Bash(unity list:*)",
       "Bash(unity pipeline list:*)",
       "Bash(unity test:*)",
+      "Bash(unity open:*)",
+      "Bash(unity close:*)",
+      "Bash(unity recompile:*)",
       "Bash(unity logs:*)",
       "Bash(unity --version)",
       "WebFetch(domain:docs.unity.com)",
@@ -18,16 +21,34 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/cleanup_guard.py\" || exit 2"
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/cleanup_guard.py\" || exit 2",
+            "onFailure": "block"
           },
           {
             "type": "command",
             "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/push_guard.py\" || exit 2",
-            "timeout": 120
+            "timeout": 120,
+            "onFailure": "block"
           },
           {
             "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/share_guard.py\" || exit 2"
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/share_guard.py\" || exit 2",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/habit_guard.py\" || exit 2",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/text_guard.py\" || exit 2",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/commit_gate.py\"",
+            "timeout": 900
           }
         ]
       },
@@ -36,7 +57,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/run_mode_guard.py\" || exit 2"
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/run_mode_guard.py\" || exit 2",
+            "onFailure": "block"
           }
         ]
       },
@@ -45,7 +67,63 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/subagent_input_guard.py\" || exit 2"
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/subagent_input_guard.py\" || exit 2",
+            "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/plan_ref_guard.py\" || exit 2",
+            "onFailure": "block"
+          },
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/text_guard.py\" || exit 2",
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/commit_notice.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/record_check.py\""
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/subagent_result_check.py\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -I \"$CLAUDE_PROJECT_DIR/.claude/scripts/stop_check.py\""
           }
         ]
       }
