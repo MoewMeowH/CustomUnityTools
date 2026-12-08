@@ -9,6 +9,7 @@
     python perf_cmd.py pull                       # 지금 세션 폴더 전체
 
 공통 옵션: --config --serial --port --out --no-pull
+--port는 기기 쪽 포트다. PC 쪽은 adb가 빈 포트를 골라 명령 동안만 잡고 끝나면 지운다 (기기 여러 대를 --serial로 같이 써도 겹치지 않음).
 결과 JSON을 표준 출력에 한 줄로 쓰고, save · census · snapshot은 <out>/perf_remote_events.jsonl에도 남긴다.
 가져온 파일은 <out>/<세션>/ 아래 기기와 같은 자리에 둔다 (HB_PerfTools 뷰어의 세션 폴더로 열 수 있음).
 명령 토큰은 기기 logcat(태그 HBPerf)에서 찾아 붙인다 (앱이 켜진 뒤 1초 요약이 한 줄이라도 나와 있어야 함).
@@ -26,7 +27,7 @@ def main(argv=None):
     parser.add_argument("--config")
     parser.add_argument("--package", help="app id; when set, only trust logcat lines from that app's process")
     parser.add_argument("--serial")
-    parser.add_argument("--port", type=int)
+    parser.add_argument("--port", type=int, help="remote command port on the device (the PC side port is picked by adb)")
     parser.add_argument("--out")
     parser.add_argument("--no-pull", action="store_true", help="do not adb pull the result files")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -53,10 +54,11 @@ def main(argv=None):
     port = config["port"]
 
     adb = pc.resolve_adb(config)
+    local_port = None
     try:
         adb.ensure_device()
-        adb.forward(port)
-        found = pc.discover(adb, port, config.get("package"))
+        local_port = adb.forward(port)
+        found = pc.discover(adb, local_port, config.get("package"))
         if found is None:
             raise pc.AdbError(f"recorder not found: no {pc.LOGCAT_TAG} summary with a valid token in logcat "
                               "(is the app running with HB_PERF and Remote Commands on?)")
@@ -64,13 +66,13 @@ def main(argv=None):
 
         if args.command in ("save", "census", "snapshot"):
             label = args.memo if args.command == "save" else args.label if args.command == "census" else None
-            event = pc.run_action(adb, port, token, args.command, label, config["out_dir"],
+            event = pc.run_action(adb, local_port, token, args.command, label, config["out_dir"],
                                   pull=not args.no_pull and config["pull"])
             event["source"] = "cmd"
-            pc.Events(config["out_dir"]).write(event)
+            pc.Events(config["out_dir"], adb.serial).write(event)
             result = event
         elif args.command == "mark":
-            result = pc.send_command(port, f"mark name={pc.check_safe(args.name, 'name')}", token)
+            result = pc.send_command(local_port, f"mark name={pc.check_safe(args.name, 'name')}", token)
         elif args.command == "pull":
             session, remote_dir = pc.check_reply_location(status)
             result = {"ok": True, "cmd": "pull", "session": session,
@@ -79,6 +81,9 @@ def main(argv=None):
             result = status
     except (pc.AdbError, OSError, ValueError) as e:
         result = {"ok": False, "cmd": args.command, "error": f"{type(e).__name__}: {e}"}
+    finally:
+        if local_port is not None:
+            adb.remove_forward(local_port, port)
 
     print(json.dumps(result, ensure_ascii=False))
     ok = result["ok"] if "ok" in result else (result.get("reply", {}).get("ok", False) and "error" not in result)

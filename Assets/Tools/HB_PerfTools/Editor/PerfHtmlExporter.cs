@@ -97,10 +97,13 @@ namespace HB.Perf.Editor
             // 히치: 메타는 늘, 프레임은 예산 안에서 앞 그룹부터
             r.HitchGroups = d.HitchGroups.Count;
             var hitchFrames = new string[d.HitchGroups.Count];
+            // CPU 카운터 늦음 추정용 (예산과 무관하게 읽은 프레임 전부)
+            var frameFiles = new List<List<PerfFrameRecord>>();
             for (int i = 0; i < d.HitchGroups.Count; i++)
             {
                 var frames = new List<PerfFrameRecord>();
-                foreach (var c in d.HitchGroups[i].Chunks) frames.AddRange(PerfSessionReader.ReadSnapshot(c.Path).Frames);
+                foreach (var c in d.HitchGroups[i].Chunks) frames.AddRange(PerfSessionReader.ReadSnapshot(c.Path, d.RecordedBeforeGpuFilter).Frames);
+                frameFiles.Add(frames);
                 string json = FramesJson(frames);
                 long size = Bytes(json);
                 if (used + size > BudgetBytes) r.HitchFramesOmitted++;
@@ -115,7 +118,9 @@ namespace HB.Perf.Editor
             var manualFrames = new string[d.ManualSaves.Count];
             for (int i = 0; i < d.ManualSaves.Count; i++)
             {
-                string json = FramesJson(PerfSessionReader.ReadSnapshot(d.ManualSaves[i].Path).Frames);
+                var frames = PerfSessionReader.ReadSnapshot(d.ManualSaves[i].Path, d.RecordedBeforeGpuFilter).Frames;
+                frameFiles.Add(frames);
+                string json = FramesJson(frames);
                 long size = Bytes(json);
                 if (used + size > BudgetBytes) r.ManualFramesOmitted++;
                 else
@@ -166,8 +171,16 @@ namespace HB.Perf.Editor
             j.EndArray();
             j.Key("overview").BeginArray();
             foreach (var row in Overview(d, s)) j.BeginArray().Value(row[0]).Value(row[1]).EndArray();
+            int lag = PerfCounterLag.EstimateSession(frameFiles, out double lagR, out int lagAgree, out int lagTotal);
+            j.BeginArray().Value("CPU 카운터 늦음 (추정)").Value(PerfCounterLag.Describe(lag, lagR, lagAgree, lagTotal)).EndArray();
             foreach (var row in signals.Rows()) j.BeginArray().Value(row[0]).Value(row[1]).EndArray();
             j.EndArray();
+            j.Key("segmentsHead").BeginArray();
+            foreach (string h in PerfSegmentStats.Head) j.Value(h);
+            j.EndArray();
+            j.Field("segmentsNote", PerfSegmentStats.Note(PerfSegmentStats.DefaultWarmupSec, ""));
+            j.Key("segments");
+            Rows(j, PerfSegmentStats.Rows(d, PerfSegmentStats.Compute(d, PerfSegmentStats.DefaultWarmupSec, "")));
             WriteCensus(j, d);
             j.Key("notes").BeginArray();
             foreach (string n in Notes) j.Value(n);
@@ -513,10 +526,10 @@ namespace HB.Perf.Editor
 
         private static readonly string[] Notes =
         {
-            "GPU 시간은 값이 0인 프레임을 표본 없음으로 빼고 낸 값이다.",
+            "GPU 시간은 값이 0인 프레임과 최근 16프레임 동안 흐른 시간보다 큰(있을 수 없는) 값을 표본 없음으로 빼고 낸 값이다.",
             "1% low는 1초 요약의 초별 최대 프레임으로 낸 근사다 (한 초에 느린 프레임이 몰리면 실제보다 작게 나온다).",
             "gcUsedDelta는 관리 힙 사용량의 순증감이다 — 할당량이 아니며 GC와 겹치면 0 · 음수가 된다.",
-            "카운터 값은 마지막으로 끝난 측정값이다 (몇 프레임 늦은 값인지는 확인하지 않음).",
+            "카운터 값은 마지막으로 끝난 측정값이다. CPU는 개요의 'CPU 카운터 늦음'만큼 늦게 들어온 값이라, 프레임 그래프에서 끊긴 프레임의 CPU는 그만큼 뒤에 있다. GPU는 몇 프레임 늦은지 추정하지 않았다.",
             "히치 스크린샷은 히치를 감지한 직후 프레임이다.",
             "HLog 로그는 받은 시각에 놓았다 (메인 스레드에서 늦게 전달될 수 있음).",
             "히치 · 수동 저장 상세의 이벤트는 이 HTML에 넣은 이벤트 중 그 시간 범위인 것이다.",
@@ -594,6 +607,11 @@ add(app, el('div', 'sub', D.generated));
 D.banners.forEach(function (b) { add(app, el('div', 'banner ' + (b[0] === 'warn' ? 'warn' : 'info'), b[1])); });
 add(app, el('h2', null, '개요'));
 table(app, null, D.overview);
+if (D.segments.length) {
+  add(app, el('h2', null, 'Mark 구간 (' + D.segments.length + ')'));
+  add(app, el('div', 'hint', D.segmentsNote));
+  table(app, D.segmentsHead, D.segments);
+}
 
 // ---- 타임라인 ----
 add(app, el('h2', null, '타임라인'));

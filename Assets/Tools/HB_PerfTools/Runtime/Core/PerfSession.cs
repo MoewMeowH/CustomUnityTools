@@ -32,7 +32,7 @@ namespace HB.Perf
 #endif
     internal static class PerfSession
     {
-        public const string PackageVersion = "1.1.0";
+        public const string PackageVersion = "1.2.0";
         public const int StopJoinTimeoutMs = 1000;
 
         private static PerfSessionRuntime s_Current;
@@ -408,17 +408,34 @@ namespace HB.Perf
 
         private void OnSceneEventForCensus() => m_Census.OnSceneEvent(m_Clock.ToActive(m_Clock.RawNow()));
 
+        /// <summary>
+        /// GPU 한 프레임 값(ns)이 표본인지. 0 이하는 결측(결과가 늦게 오는 프레임),
+        /// 최근 <see cref="SessionSchema.GpuBoundFrames"/>프레임 동안 흐른 시간(windowMs)보다 크면 있을 수 없는 값.
+        /// </summary>
+        internal static bool IsGpuSample(long ns, double windowMs) => ns > 0 && ns * 1e-6 <= windowMs;
+
+        /// <summary>
+        /// 지금 프레임까지 최근 GpuBoundFrames프레임 동안 흐른 활성 시간 (일시정지 · 백그라운드 시간은 빼고 — 링은 일시정지에도 남는다).
+        /// 링에 프레임이 모자라면 세션 시작부터.
+        /// </summary>
+        internal static double GpuWindowMs(FrameRing ring, double activeNowMs)
+        {
+            const int bound = SessionSchema.GpuBoundFrames;
+            return ring.Count >= bound ? activeNowMs - ring.At(ring.Count - bound).ActiveMs : activeNowMs;
+        }
+
         private void ReadCounters(ref FrameSample s)
         {
             uint mask = 0;
+            var ring = m_Recorder.Ring;
+            double gpuWindowMs = GpuWindowMs(ring, m_Clock.ToActive(s.RawMs));
             for (int i = 0; i < s_Counters.Length; i++)
             {
                 ref var r = ref m_Recorders[i];
                 if (!r.Valid) continue;
                 long v = r.LastValue;
                 var id = s_Counters[i].Id;
-                // GPU 0은 결측 (결과가 늦게 오는 프레임)
-                if (id == PerfCounter.Gpu && v <= 0) continue;
+                if (id == PerfCounter.Gpu && !IsGpuSample(v, gpuWindowMs)) continue;
                 mask |= 1u << (int)id;
                 switch (id)
                 {

@@ -22,7 +22,7 @@ def main(argv=None):
     parser.add_argument("--config", help="JSON config (default: perf_config.json next to this script, if present)")
     parser.add_argument("--package", help="app id; when set, only trust logcat lines from that app's process")
     parser.add_argument("--serial", help="adb device serial")
-    parser.add_argument("--port", type=int, help="remote command port")
+    parser.add_argument("--port", type=int, help="remote command port on the device (the PC side port is picked by adb)")
     parser.add_argument("--out", help="output folder")
     args = parser.parse_args(argv)
 
@@ -37,18 +37,18 @@ def main(argv=None):
         config["out_dir"] = args.out
 
     adb = pc.resolve_adb(config)
+    port = config["port"]
     try:
         serial = adb.ensure_device()
-        adb.forward(config["port"])
+        local_port = adb.forward(port)
     except pc.AdbError as e:
         sys.exit(str(e))
 
-    events = pc.Events(config["out_dir"])
-    port = config["port"]
-    print(f"[watch] adb={adb.path} device={serial} port={port} out={events.out_dir}", flush=True)
-    events.write({"type": "watch_start", "device": serial, "port": port, "config": config})
+    events = pc.Events(config["out_dir"], serial)
+    print(f"[watch] adb={adb.path} device={serial} port={port} (PC {local_port}) out={events.out_dir}", flush=True)
+    events.write({"type": "watch_start", "port": port, "localPort": local_port, "config": config})
 
-    watcher = Watcher(adb, port, config, events)
+    watcher = Watcher(adb, port, local_port, config, events)
     try:
         watcher.run()
     except KeyboardInterrupt:
@@ -56,12 +56,15 @@ def main(argv=None):
         return 0
     finally:
         watcher.stop_logcat()
+        adb.remove_forward(watcher.local_port, port)
 
 
 class Watcher:
-    def __init__(self, adb, port, config, events):
+    def __init__(self, adb, port, local_port, config, events):
         self.adb = adb
         self.port = port
+        # 다시 찾을 때 이 forward가 사라졌으면(기기가 끊겼다 붙음) 새 PC 포트를 받는다 — 옛 포트는 다른 기기가 받았을 수 있다
+        self.local_port = local_port
         self.config = config
         self.events = events
         self.rules = pc.Rules(config)
@@ -102,8 +105,9 @@ class Watcher:
         waited = False
         while True:
             try:
-                self.adb.forward(self.port)
-                found = pc.discover(self.adb, self.port, self.config.get("package"))
+                if not self.adb.has_forward(self.local_port, self.port):
+                    self.local_port = self.adb.forward(self.port)
+                found = pc.discover(self.adb, self.local_port, self.config.get("package"))
             except (pc.AdbError, OSError) as e:
                 found = None
                 print(f"[watch] {e}", flush=True)
@@ -171,7 +175,7 @@ class Watcher:
         # census는 한 라벨(watch)로 찍는다 — 뷰어가 같은 라벨의 앞 조사(시작 기준 포함)와 비교한다. 사유는 이벤트에 남긴다
         label = WATCH_CENSUS_LABEL if action["kind"] == "census" else action["reason"]
         try:
-            event = pc.run_action(self.adb, self.port, self.token, action["kind"], label, self.config["out_dir"],
+            event = pc.run_action(self.adb, self.local_port, self.token, action["kind"], label, self.config["out_dir"],
                                   pull=self.config["pull"])
         except (OSError, ValueError, pc.AdbError) as e:
             event = {"type": "action", "kind": action["kind"], "label": label, "error": f"{type(e).__name__}: {e}"}

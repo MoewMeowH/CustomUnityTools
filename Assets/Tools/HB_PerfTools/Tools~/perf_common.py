@@ -183,8 +183,28 @@ class Adb:
         self.serial = ready[0]
         return self.serial
 
-    def forward(self, port):
-        self.run("forward", f"tcp:{port}", f"tcp:{port}")
+    def forward(self, device_port):
+        """빈 PC 포트(adb가 고름, tcp:0) → 기기 포트. 기기 여러 대를 같이 써도 PC 포트가 겹치지 않는다.
+        쓴 PC 포트를 돌려준다. 다 쓰면 remove_forward로 지운다."""
+        text = self.run("forward", "tcp:0", f"tcp:{device_port}").strip()
+        if not text.isdigit():
+            raise AdbError(f"adb forward tcp:0 did not report a port ({text!r}); update Android platform-tools")
+        return int(text)
+
+    def has_forward(self, local_port, device_port):
+        """이 기기의 tcp:local_port → tcp:device_port forward가 아직 있는지 (adb forward --list).
+        기기가 끊기면 adb가 그 forward를 지우고, 풀린 PC 포트는 다른 기기의 스크립트가 받을 수 있다."""
+        want = [self.serial, f"tcp:{local_port}", f"tcp:{device_port}"]
+        return any(line.split() == want for line in self.run("forward", "--list", timeout=15).splitlines())
+
+    def remove_forward(self, local_port, device_port):
+        """이 기기의 forward면 지운다 (--remove는 PC 포트로만 가리므로, 그 포트를 다른 기기가 받았으면 지우지 않는다).
+        이미 없거나 adb가 실패하면 조용히 넘어간다."""
+        try:
+            if self.has_forward(local_port, device_port):
+                self.run("forward", "--remove", f"tcp:{local_port}", timeout=15)
+        except AdbError:
+            pass
 
     def pull(self, remote, local):
         """기기 파일 · 폴더 하나를 local(파일이면 파일 경로, 폴더면 부모 폴더)로."""
@@ -457,14 +477,18 @@ class Rules:
 # ---------------------------------------------------------------- 명령 · 가져오기 · 기록
 
 class Events:
-    def __init__(self, out_dir):
+    def __init__(self, out_dir, device=None):
+        """device(adb serial)를 주면 줄마다 남긴다 — 기기 여러 대의 스크립트가 같은 파일에 쓸 때 가르려고."""
         self.out_dir = out_dir
+        self.device = device
         ensure_out_dir(out_dir)
         self.path = os.path.join(out_dir, "perf_remote_events.jsonl")
 
     def write(self, event):
         event = dict(event)
         event.setdefault("time", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+        if self.device is not None:
+            event.setdefault("device", self.device)
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(json.dumps(event, ensure_ascii=False) + "\n")
         return event

@@ -128,8 +128,8 @@ Android 플레이어에서는 `Perf.Mark`(시작 즉시 끝) · 스코프(같은
 | `memory/<seq>.snap` | 원격 `snapshot` 명령의 메모리 스냅샷 (Memory Profiler 패키지로 엽니다). 저장 한도(`Max Storage MB`) · 보관 정리 크기에 세지 않고, 세션 폴더와 함께 `Max Sessions`로 지워집니다 |
 | `session.lock` | 시작 때 생기고 정상 종료 때 지워짐 |
 
-- 카운터는 `ProfilerRecorder`로 릴리즈 플레이어에서 열리는 것만 씁니다. 값은 "마지막으로 끝난 측정값"이며 몇 프레임 늦은 값인지는 가정하지 않습니다 (`counterAttribution: "lastCompleted"`).
-- GPU 시간은 값이 0인 프레임을 "표본 없음"으로 보고 통계에서 뺍니다 (`gpuValidN`). Frame Timing Stats는 도구가 켜지 않습니다.
+- 카운터는 `ProfilerRecorder`로 릴리즈 플레이어에서 열리는 것만 씁니다. 값은 "마지막으로 끝난 측정값"을 그 프레임 줄에 그대로 적습니다 (`counterAttribution: "lastCompleted"`). 그래서 CPU 값은 그 프레임보다 몇 프레임 늦게 들어옵니다 (Galaxy Tab A9+ · Vulkan에서 5프레임). 뷰어 · report.md · HTML이 세션마다 늦음을 추정해 보입니다 ([보는 것](#보는-것)). GPU는 늦음을 추정하지 않습니다.
+- GPU 시간은 값이 0인 프레임과, 최근 16프레임 동안 흐른 시간보다 큰(있을 수 없는) 값을 "표본 없음"으로 보고 통계에서 뺍니다 (`gpuValidN`). 기기에서 한 프레임만 `long.MaxValue` ns · 수 초~수백 초로 튀는 값이 나왔습니다. 녹화기는 최근 16프레임의 활성 시간(일시정지 · 백그라운드 제외)으로 잽니다. 1.2.0 전에 찍은 세션(헤더 `packageVersion`)은 뷰어가 읽을 때 그런 초 · 프레임의 GPU를 빼고 읽기 경고를 남깁니다. Frame Timing Stats는 도구가 켜지 않습니다.
 - `gcUsedDelta`는 관리 힙 사용량의 순증감입니다. 할당량이 아니며 GC와 겹치면 0이나 음수가 됩니다.
 - HLog 로그는 받은 시각으로 놓이고, 원래 시각은 `text2`에 문자열로 남습니다 (메인 스레드에서 늦게 전달될 수 있음).
 - 저장은 전용 백그라운드 스레드가 합니다. 오래된 세션은 시작 때 폴더 단위로 지웁니다 (`Max Sessions` · `Max Storage MB`, 현재 세션 제외).
@@ -205,7 +205,7 @@ Android 플레이어에서 `AndroidJavaObject`로 직접 읽습니다 (메인 �
 
 ### 기기 쪽
 
-- 소켓은 기기의 `127.0.0.1`에만 열립니다. PC는 `adb forward tcp:<포트> tcp:<포트>`로 붙습니다 (스크립트가 합니다).
+- 소켓은 기기의 `127.0.0.1`에만 열립니다. PC는 `adb forward tcp:<PC 포트> tcp:<포트>`로 붙습니다 (스크립트가 하고, PC 포트는 adb가 빈 것을 고릅니다).
 - 연결 하나에 명령 한 줄 · 답 JSON 한 줄, 동시 연결 4개까지입니다. 연결한 뒤 5초 안에 한 줄(512자 이하)이 와야 하고, 넘으면 끊습니다.
 - 앱이 백그라운드에 있으면 프레임이 돌지 않아 명령은 앱이 다시 앞에 올 때까지 기다립니다 (최대 300초, 넘으면 오류로 답하고 그 명령은 실행하지 않습니다).
 - 모든 명령 끝에 `token=<토큰>`이 있어야 합니다. 토큰은 세션 시작 때 무작위로 만들고 logcat(태그 `HBPerf`) 요약 줄에만 씁니다. Android에서 같은 기기의 다른 앱도 127.0.0.1에 붙을 수 있지만 남의 logcat은 읽지 못하므로, 토큰 없이는 명령이 거절됩니다.
@@ -236,13 +236,15 @@ python perf_cmd.py snapshot
 python perf_cmd.py mark boss_start
 python perf_cmd.py pull                      # 지금 세션 폴더 전체
 python perf_watch.py                         # 상시 감시 (Ctrl+C로 끝)
+python perf_segments.py <세션 폴더> [--warmup 3] [--prefix cond_] [--out 표.md]   # Mark 구간별 표
 ```
 
-- 공통 옵션: `--serial` · `--port` · `--package`(앱 id — 주면 그 앱 프로세스가 쓴 logcat 줄만 믿고, `status`의 앱 id도 같아야 붙음. 같은 기기에 다른 앱이 많을 때 권장) · `--out`(기본 `HBPerfSessions`, 현재 폴더 기준) · `--config`(JSON, 기본은 스크립트 옆 `perf_config.json`이 있으면 — 예시는 `perf_config.example.json`).
+- 공통 옵션(`perf_cmd` · `perf_watch`): `--serial` · `--port`(기기 쪽 포트) · `--package`(앱 id — 주면 그 앱 프로세스가 쓴 logcat 줄만 믿고, `status`의 앱 id도 같아야 붙음. 같은 기기에 다른 앱이 많을 때 권장) · `--out`(기본 `HBPerfSessions`, 현재 폴더 기준) · `--config`(JSON, 기본은 스크립트 옆 `perf_config.json`이 있으면 — 예시는 `perf_config.example.json`).
 - adb는 `HB_ADB` → `PATH` → `ANDROID_HOME` · `ANDROID_SDK_ROOT` → Android Studio 기본 SDK → Unity Android 모듈 순으로 찾습니다.
 - 가져온 파일은 `<out>/<세션>/` 아래 기기와 같은 자리에 둡니다 (`header.json` · `summary_1s.ndjson` · `events.ndjson` + 명령 결과 파일). 프로젝트 루트에서 실행하면 뷰어 기본 세션 폴더(`HBPerfSessions/`)와 같아서 뷰어에서 바로 열립니다. 출력 폴더에는 `.gitignore`(`*`)가 저절로 생깁니다.
   - 녹화 중에 가져온 세션은 아직 끝나지 않아 뷰어가 "비정상 종료"로 표시합니다. 세션이 끝난 뒤 다시 가져오면(`perf_cmd.py pull` · [Android 가져오기]) 사라집니다.
-- 명령 기록은 `<out>/perf_remote_events.jsonl`에 남습니다.
+- 명령 기록은 `<out>/perf_remote_events.jsonl`에 남습니다. 줄마다 기기 serial(`device`)이 있습니다.
+- `perf_segments.py`는 기기 없이 세션 폴더만 읽습니다. 표 정의는 뷰어 · report.md의 'Mark 구간'과 같습니다.
 
 `perf_watch.py` 판정 (설정 JSON으로 바꿈):
 
@@ -255,7 +257,7 @@ python perf_watch.py                         # 상시 감시 (Ctrl+C로 끝)
 
 - 같은 사유는 120초(`cooldown_sec`) 동안 다시 내지 않고, 명령 직후 5초의 요약은 판정에서 뺍니다. 일시정지 줄은 과부하 연속을 끊습니다.
 - 요약이 15초(`stale_sec`) 동안 없으면(앱 재시작 · 백그라운드) 토큰을 다시 찾습니다. 새 세션이면 판정을 처음부터 합니다.
-- 같은 PC에 기기 여러 대를 붙이면 `--serial`과 기기마다 다른 `--port`를 씁니다 (adb forward는 PC 포트 하나에 기기 하나).
+- 같은 PC에 기기 여러 대를 붙이면 기기마다 `--serial`을 주고 스크립트를 따로 띄웁니다. PC 쪽 포트는 adb가 빈 것을 골라(`adb forward tcp:0`) 겹치지 않고, 스크립트가 끝날 때 그 forward를 지웁니다. `perf_watch.py`는 기기가 끊겼다 붙어 forward가 사라졌으면 새 PC 포트를 받습니다. 끝날 때는 그 기기의 forward일 때만 지웁니다 (`adb forward --list`로 확인).
 
 ## 뷰어 · 가져오기
 
@@ -294,7 +296,7 @@ python perf_watch.py                         # 상시 감시 (Ctrl+C로 끝)
 
 | 탭 | 내용 |
 |---|---|
-| 개요 | 기기 · 빌드 · 측정 안 된 카운터, 프레임 시간 평균 · 최대 · 1% low, CPU · GPU, 메모리 처음 → 마지막 · 최대 |
+| 개요 | 기기 · 빌드 · 측정 안 된 카운터, 프레임 시간 평균 · 최대 · 1% low, CPU · GPU, 메모리 처음 → 마지막 · 최대, Mark 구간 표(mark가 있을 때) |
 | 타임라인 | 프레임 시간(초별 최대 · 평균) · GPU · 메모리 줄과 이벤트, 기기 신호가 있으면 발열 줄(배경 = 발열 상태, 선 = 발열 여유, 아래 분홍 = lowMemory). 휠로 확대 · 축소, 끌어서 이동. 빨간 띠는 히치(누르면 상세), 파란 선은 수동 저장, 회색은 일시정지 |
 | 히치 | 그룹마다 청크 메타(끝난 이유 · 누락), 프레임 그래프, 스크린샷, 열린 스코프, 그 구간 이벤트 |
 | 수동 저장 | 메모 · 담긴 초 · 상태(accepted → written), 프레임 그래프, 그 구간 이벤트 |
@@ -308,6 +310,8 @@ python perf_watch.py                         # 상시 감시 (Ctrl+C로 끝)
 - 기록 길이는 세션 시작부터 마지막 기록까지입니다. 일시정지 구간은 `pause` · `resume` 이벤트로 그립니다 (런타임은 일시정지 중 1초 요약을 쓰지 않음). 재개 기록 없이 끝난 일시정지는 마지막으로 알 수 있는 시각까지로 셉니다.
 - 헤더에서 열리지 않은 카운터(CPU 렌더 · Draw Calls 등)는 "측정 안 됨"으로 보입니다. 세션 평균은 초별 평균을 프레임 수로 가중한 값이라, 일부 초만 값이 없으면 낮게 나올 수 있습니다.
 - 세션 1% low는 근사입니다. 전 해상도 프레임은 히치 · 수동 저장 구간에만 있으므로, 초마다 가장 느린 프레임의 느린 쪽 k개를 평균합니다. 한 초에 느린 프레임이 몰리면 실제보다 작게 나옵니다.
+- **Mark 구간**: `Perf.Mark`(또는 `perf_cmd.py mark`) 하나부터 다음 mark(또는 세션 끝)까지를 한 구간으로, 시작 뒤 워밍업(기본 3초)을 빼고 fps · 평균 · 1% low · 최대 · CPU 메인/렌더 · GPU · 드로우 · SetPass · 메모리 · GC · 히치 · 발열을 냅니다. 줄 전체(`endRaw` − max(1초, 프레임 시간 합) ~ `endRaw` — 긴 프레임이 있으면 1초 요약이 1초보다 길다)가 구간 안에 든 1초 요약만 쓰고 일시정지 줄은 뺍니다. 헤더에서 안 열린 카운터 칸은 `-`입니다. 1% low는 세션과 같은 근사입니다. 개요 탭에서 워밍업 · mark 접두어(그 글자로 시작하는 mark만 구간을 엶)를 바꿉니다. report.md · HTML은 기본값(3초 · 접두어 없음)입니다. 같은 순간 mark가 둘이면 앞 구간은 0초로 보입니다.
+- **CPU 카운터 늦음**: 히치 · 수동 저장 상세의 "가장 느린 프레임" 줄은 CPU를 N프레임 뒤 줄에서 가져와 보입니다. N은 그 구간 프레임에서 프레임 시간과 k프레임 뒤 `cpuTotal`의 상관이 가장 큰 k(0~8)이고, 상관이 0.8 미만이면 추정하지 않고 같은 줄 값을 보입니다. report.md · HTML 개요는 모든 프레임 파일에서 낸 값의 최빈값을 적습니다. 프레임 그래프 · 파일의 값 자체는 바꾸지 않습니다.
 - Census 비교의 크기 합은 공유 에셋이 여러 이름에 겹칠 수 있는 참고치입니다. 세션 총메모리로 보지 마세요. "경계"는 한쪽 조사에서 상위 K 잘림 기준 이하라, 실제로는 그쪽에도 있었을 수 있는 이름입니다.
 - 스크린샷은 히치 **감지 직후** 프레임입니다. 줄 순서는 파일 머리의 `graphicsUVStartsAtTop`으로 정합니다. 1(D3D12 에디터에서 확인)이면 위 → 아래, 0이면 아래 → 위로 보고 뒤집습니다. GLES · Vulkan 기기에서는 아직 방향을 확인하지 않았습니다.
 
@@ -319,7 +323,7 @@ python perf_watch.py                         # 상시 감시 (Ctrl+C로 끝)
 
 | 단추 | 결과 |
 |---|---|
-| report.md 저장 | `report.md` — 사람 · AI가 이 파일 하나만 받아도 읽히게 지표마다 단위 · 표본 수 · 한계를 적은 요약 (개요 · 누락 · 프레임 · 메모리 · 기기 신호 · 인구 조사 증감 · 주요 히치 · 수동 저장 · 씬 · 로그) |
+| report.md 저장 | `report.md` — 사람 · AI가 이 파일 하나만 받아도 읽히게 지표마다 단위 · 표본 수 · 한계를 적은 요약 (개요 · 누락 · 프레임 · 메모리 · Mark 구간 · 기기 신호 · 인구 조사 증감 · 주요 히치 · 수동 저장 · 씬 · 로그) |
 | AI용 복사 | report.md를 저장하고 본문(경계 표시 안)과 스크린샷 경로(세션 폴더 기준)를 클립보드에 넣습니다 (웹 AI에는 그림을 따로 첨부) |
 | HTML 저장 | `report.html` — 외부 파일 · 네트워크 없는 한 장. 타임라인(기기 신호 줄 포함) · 히치(펼치면 그래프 · 스크린샷) · 수동 저장 · 인구 조사 · 이벤트 표 |
 
@@ -369,4 +373,4 @@ Package Manager의 HB_PerfTools 항목에서 **Samples > Perf Cheat**를 Import�
 
 ## 시험
 
-`Tests/EditMode`(링 · 히치 · 1% low · 일시정지 시계 · 청크 · 큐 · 스코프 · 쓰기 · 복구 · 빌드 처리 · Play Mode 재진입 · 뷰어 읽기 · adb 출력 해석 · HTML · report.md · 스크린샷 변환 · 인구 조사 파일 · 비교 · 기기 신호 폴링)와 `Tests/PlayMode`(실제 프레임 루프 · 씬 전환 자동 인구 조사)가 있습니다. Android 신호 호출 자체는 기기에서만 확인됩니다. 소비 프로젝트에서 돌리려면 `manifest.json`의 `testables`에 `com.hb.perftools`를 넣고 `HB_PERF`를 켭니다.
+`Tests/EditMode`(링 · 히치 · 1% low · 일시정지 시계 · 청크 · 큐 · 스코프 · 쓰기 · 복구 · 빌드 처리 · Play Mode 재진입 · 뷰어 읽기 · adb 출력 해석 · HTML · report.md · 스크린샷 변환 · 인구 조사 파일 · 비교 · 기기 신호 폴링 · GPU 이상값 · Mark 구간 · CPU 카운터 늦음)와 `Tests/PlayMode`(실제 프레임 루프 · 씬 전환 자동 인구 조사)가 있습니다. PC 스크립트 시험은 `Tools~/`에서 `python -m unittest discover -s tests`입니다. Mark 구간 표는 `Tools~/tests/segments_fixture/`의 같은 자료로 C# · Python 두 구현을 맞춥니다. Android 신호 호출 자체는 기기에서만 확인됩니다. 소비 프로젝트에서 돌리려면 `manifest.json`의 `testables`에 `com.hb.perftools`를 넣고 `HB_PERF`를 켭니다.

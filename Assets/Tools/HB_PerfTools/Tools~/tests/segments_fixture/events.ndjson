@@ -1,0 +1,4 @@
+{"kind":"mark","seq":1,"raw":1500,"act":1500,"tid":1,"text":"cond_a"}
+{"kind":"mark","seq":2,"raw":1500.5,"act":1500.5,"tid":1,"text":"aux|x"}
+{"kind":"scene","seq":3,"raw":3000,"act":3000,"tid":1,"text":"Main","text2":"loaded"}
+{"kind":"mark","seq":4,"raw":8200,"act":8200,"tid":1,"text":"cond_b"}

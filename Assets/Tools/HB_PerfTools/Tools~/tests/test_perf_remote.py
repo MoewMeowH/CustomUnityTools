@@ -320,6 +320,64 @@ class OutDirTests(unittest.TestCase):
             with open(os.path.join(out, ".gitignore"), encoding="utf-8") as f:
                 self.assertEqual(f.read(), "*\n")
 
+    def test_events_carry_device(self):
+        with tempfile.TemporaryDirectory() as d:
+            pc.Events(d, "SERIAL_A").write({"type": "x"})
+            pc.Events(d).write({"type": "y"})
+            with open(os.path.join(d, "perf_remote_events.jsonl"), encoding="utf-8") as f:
+                rows = [json.loads(line) for line in f]
+        self.assertEqual(rows[0]["device"], "SERIAL_A")
+        self.assertNotIn("device", rows[1])
+
+
+class RecordingAdb(pc.Adb):
+    """adb를 띄우지 않고 인자만 남긴다. output = forward tcp:0의 표준 출력, listed = forward --list 출력."""
+
+    def __init__(self, serial, output="", fail=False, listed=""):
+        super().__init__("adb", serial)
+        self.calls = []
+        self.output = output
+        self.fail = fail
+        self.listed = listed
+
+    def run(self, *args, timeout=60):
+        self.calls.append(self._base()[1:] + list(args))
+        if self.fail:
+            raise pc.AdbError("gone")
+        return self.listed if args[:2] == ("forward", "--list") else self.output
+
+
+class ForwardTests(unittest.TestCase):
+    def test_auto_local_port_per_device(self):
+        a, b = RecordingAdb("A", "45001\n"), RecordingAdb("B", "45002\n")
+        self.assertEqual(a.forward(34990), 45001)
+        self.assertEqual(b.forward(34990), 45002)
+        self.assertEqual(a.calls, [["-s", "A", "forward", "tcp:0", "tcp:34990"]])
+        self.assertEqual(b.calls, [["-s", "B", "forward", "tcp:0", "tcp:34990"]])
+
+    def test_no_port_reported_is_an_error(self):
+        with self.assertRaises(pc.AdbError):
+            RecordingAdb("A", "").forward(34990)
+
+    def test_has_forward_matches_this_device_only(self):
+        listed = "B tcp:45001 tcp:34990\nA tcp:45002 tcp:34990\n"
+        adb = RecordingAdb("A", listed=listed)
+        self.assertTrue(adb.has_forward(45002, 34990))
+        # 끊겼다 붙는 사이 옛 PC 포트를 다른 기기(B)가 받았으면 내 것이 아니다
+        self.assertFalse(adb.has_forward(45001, 34990))
+
+    def test_remove_forward_only_removes_own(self):
+        adb = RecordingAdb("A", listed="B tcp:45001 tcp:34990\nA tcp:45002 tcp:34990\n")
+        adb.remove_forward(45001, 34990)
+        adb.remove_forward(45002, 34990)
+        removed = [c for c in adb.calls if "--remove" in c]
+        self.assertEqual(removed, [["-s", "A", "forward", "--remove", "tcp:45002"]])
+
+    def test_remove_forward_ignores_adb_failure(self):
+        adb = RecordingAdb("A", fail=True)
+        adb.remove_forward(45001, 34990)
+        self.assertEqual(adb.calls, [["-s", "A", "forward", "--list"]])
+
 
 def _serve_once(reply, received=None):
     """연결 하나를 받아 한 줄 읽고 reply를 보낸 뒤 닫는 시험 서버. 포트를 돌려준다."""

@@ -18,6 +18,10 @@ namespace HB.Perf.Editor
         private readonly List<PerfFrameRecord> m_DetailFrames = new List<PerfFrameRecord>();
         // 고를 때 한 번 계산 (OnGUI는 마우스 이동마다 돈다)
         private PerfFrameRecord m_WorstFrame;
+        // 가장 느린 프레임의 CPU가 실제로 든 프레임 (CPU 카운터 늦음 추정만큼 뒤). 추정 못 하면 null
+        private PerfFrameRecord m_WorstCpuFrame;
+        private int m_CpuLag = -1;
+        private double m_CpuLagR;
         private double m_DetailYMax;
         private List<PerfOpenScopeRecord> m_InferredScopes = new List<PerfOpenScopeRecord>();
         private Texture2D m_Shot;
@@ -34,6 +38,8 @@ namespace HB.Perf.Editor
             m_Loaded.Clear();
             m_DetailFrames.Clear();
             m_WorstFrame = null;
+            m_WorstCpuFrame = null;
+            m_CpuLag = -1;
             m_InferredScopes.Clear();
             m_HitchIndex = -1;
             m_ManualIndex = -1;
@@ -49,6 +55,18 @@ namespace HB.Perf.Editor
                 m_DetailYMax = Math.Max(m_DetailYMax, f.wall * 1.1);
                 if (m_WorstFrame == null || f.wall > m_WorstFrame.wall) m_WorstFrame = f;
             }
+            m_CpuLag = PerfCounterLag.Estimate(m_DetailFrames, out m_CpuLagR);
+            m_WorstCpuFrame = null;
+            if (m_WorstFrame != null && m_CpuLag >= 0)
+            {
+                long target = m_WorstFrame.f + m_CpuLag;
+                foreach (var f in m_DetailFrames)
+                {
+                    if (f.f != target) continue;
+                    m_WorstCpuFrame = f;
+                    break;
+                }
+            }
             m_InferredScopes = InferOpenScopesFromEvents(atRaw, lastMeta?.openScopes ?? new PerfOpenScopeRecord[0]);
         }
 
@@ -59,7 +77,7 @@ namespace HB.Perf.Editor
             var group = m_Data.HitchGroups[index];
             foreach (var chunk in group.Chunks)
             {
-                var snap = PerfSessionReader.ReadSnapshot(chunk.Path);
+                var snap = PerfSessionReader.ReadSnapshot(chunk.Path, m_Data.RecordedBeforeGpuFilter);
                 m_Loaded.Add(snap);
                 m_DetailFrames.AddRange(snap.Frames);
             }
@@ -84,7 +102,7 @@ namespace HB.Perf.Editor
         {
             ReleaseSnapshot();
             m_ManualIndex = index;
-            var snap = PerfSessionReader.ReadSnapshot(m_Data.ManualSaves[index].Path);
+            var snap = PerfSessionReader.ReadSnapshot(m_Data.ManualSaves[index].Path, m_Data.RecordedBeforeGpuFilter);
             m_Loaded.Add(snap);
             m_DetailFrames.AddRange(snap.Frames);
             LoadShot(m_Data.ManualSaves[index].ScreenshotPath);
@@ -247,9 +265,17 @@ namespace HB.Perf.Editor
             m_Graph.Series(r, s0, s1, n, x, i => frames[i].wall, null, yMax, new Color(1f, 0.55f, 0.25f, 1f), true, 0);
             var worst = m_WorstFrame;
             if (worst == null) return;
-            EditorGUILayout.LabelField($"가장 느린 프레임 {worst.f}: {Ms(worst.wall)} (CPU 메인 {Ms(worst.cpuMain)}, 렌더 {Ms(worst.cpuRender)}" +
+            // CPU는 늦음 추정만큼 뒤 프레임 줄의 값 (같은 줄 CPU는 앞 프레임 것). GPU는 늦음을 모르므로 같은 줄 그대로
+            var cpu = m_WorstCpuFrame ?? worst;
+            EditorGUILayout.LabelField($"가장 느린 프레임 {worst.f}: {Ms(worst.wall)} (CPU 메인 {Ms(cpu.cpuMain)}, 렌더 {Ms(cpu.cpuRender)}" +
                                        ((worst.valid & (1u << (int)PerfCounter.Gpu)) != 0 ? $", GPU {Ms(worst.gpu)}" : "") + (worst.gcMs > 0 ? $", GC {Ms(worst.gcMs)}" : "") +
                                        $") · Draw {worst.draw} · {FlagNames(worst.flags)}", EditorStyles.miniLabel);
+            EditorGUILayout.LabelField(m_WorstCpuFrame != null
+                    ? $"CPU는 {m_CpuLag}프레임 뒤({m_WorstCpuFrame.f}) 줄의 값 — 이 구간에서 추정한 CPU 카운터 늦음 (상관 {m_CpuLagR.ToString("0.00", Inv)}). GPU는 같은 줄 값(늦음 추정 안 함)."
+                    : m_CpuLag >= 0
+                        ? $"CPU 카운터 늦음 {m_CpuLag}프레임으로 추정했지만 그 프레임이 파일에 없어 같은 줄 CPU를 보임 (앞 프레임 값일 수 있음)."
+                        : "CPU 카운터 늦음을 추정하지 못해 같은 줄 CPU를 보임 (몇 프레임 앞 값일 수 있음).",
+                EditorStyles.miniLabel);
         }
 
         internal static string FlagNames(int flags)
