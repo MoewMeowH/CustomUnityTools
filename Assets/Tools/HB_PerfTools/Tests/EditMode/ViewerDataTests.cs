@@ -177,6 +177,203 @@ namespace HB.Perf.Tests
             Assert.AreEqual(60.0, fewStats.P1LowApproxMs, 1e-6);
         }
 
+        // ---- 1.2.0 전 세션의 GPU 이상값 ----
+
+        [Test]
+        public void DropImpossibleGpu_Summaries_DropsOnlyImpossibleSeconds()
+        {
+            // 상한 = n × wallAvg + 16 × wallMax = 60 × 10 + 16 × 20 = 920
+            var ok = Sec(1000, 60, 20, gpuValidN: 50);
+            ok.gpuMax = 900;
+            var sentinel = Sec(2000, 60, 20, gpuValidN: 60);
+            sentinel.gpuAvg = 153722863616f;
+            sentinel.gpuMax = 9223372013568f;
+            var seconds = Sec(3000, 60, 20, gpuValidN: 53);
+            seconds.gpuAvg = 302.283f;
+            seconds.gpuMax = 15406.202f;
+            var data = new PerfSessionData();
+            data.Summaries.AddRange(new[] { ok, sentinel, seconds });
+
+            PerfSessionReader.DropImpossibleGpu(data.Summaries, data.Warnings);
+            Assert.AreEqual(50, ok.gpuValidN);
+            Assert.AreEqual(0, sentinel.gpuValidN);
+            Assert.AreEqual(0, seconds.gpuValidN);
+            Assert.AreEqual(0f, seconds.gpuMax);
+            Assert.AreEqual(1, data.Warnings.Count);
+            StringAssert.Contains("초 2개", data.Warnings[0]);
+
+            var stats = PerfSessionStats.Compute(data);
+            Assert.AreEqual(5.0, stats.GpuAvgMs, 1e-6);
+            Assert.AreEqual(900.0, stats.GpuMaxMs, 1e-6);
+        }
+
+        [Test]
+        public void DropImpossibleGpu_Frames_UsesRecentWallWindow()
+        {
+            const uint gpuBit = 1u << (int)PerfCounter.Gpu;
+            var frames = new System.Collections.Generic.List<PerfFrameRecord>();
+            for (int i = 0; i < 40; i++) frames.Add(new PerfFrameRecord { f = i, wall = 16, gpu = 12, valid = gpuBit });
+            frames[0].gpu = 40;              // 앞 프레임이 없어도 있는 프레임 평균으로 늘려 잡음 (16 × 16 = 256)
+            frames[10].gpu = 9223372013568f; // long.MaxValue ns
+            frames[20].gpu = 300;            // 최근 16프레임 합 256보다 큼
+            frames[30].gpu = 0;
+            frames[30].valid = 0;            // 원래 결측은 세지 않음
+
+            var warnings = new System.Collections.Generic.List<string>();
+            PerfSessionReader.DropImpossibleGpu(frames, warnings, "0001.ndjson");
+            Assert.AreNotEqual(0u, frames[0].valid & gpuBit);
+            Assert.AreEqual(0u, frames[10].valid & gpuBit);
+            Assert.AreEqual(0f, frames[10].gpu);
+            Assert.AreEqual(0u, frames[20].valid & gpuBit);
+            Assert.AreNotEqual(0u, frames[21].valid & gpuBit);
+            Assert.AreEqual(1, warnings.Count);
+            StringAssert.Contains("0001.ndjson: GPU 시간이 있을 수 없는 값인 프레임 2개", warnings[0]);
+
+            // 세션 첫 프레임(벽시계 0)이 파일 맨 앞이면 판정할 근거가 없음 — 버리지 않고, 뒤 프레임은 벽시계가 있는 프레임으로 늘려 잡음
+            var first = new System.Collections.Generic.List<PerfFrameRecord>
+            {
+                new PerfFrameRecord { f = 0, wall = 0, gpu = 12, valid = gpuBit },
+                new PerfFrameRecord { f = 1, wall = 16, gpu = 200, valid = gpuBit }
+            };
+            warnings.Clear();
+            PerfSessionReader.DropImpossibleGpu(first, warnings, "0002.ndjson");
+            Assert.AreNotEqual(0u, first[0].valid & gpuBit);
+            Assert.AreNotEqual(0u, first[1].valid & gpuBit, "16 × 16 = 256 안");
+            Assert.AreEqual(0, warnings.Count);
+        }
+
+        [Test]
+        public void GpuFilter_OnlyForSessionsBeforeRecorderFiltered()
+        {
+            Assert.IsTrue(new PerfSessionData().RecordedBeforeGpuFilter, "헤더 없음");
+            Assert.IsTrue(new PerfSessionData { Header = new PerfHeaderRecord { packageVersion = "1.1.0" } }.RecordedBeforeGpuFilter);
+            Assert.IsFalse(new PerfSessionData { Header = new PerfHeaderRecord { packageVersion = "1.2.0" } }.RecordedBeforeGpuFilter);
+            Assert.IsFalse(new PerfSessionData { Header = new PerfHeaderRecord { packageVersion = "1.10.0" } }.RecordedBeforeGpuFilter);
+        }
+
+        // ---- Mark 구간 ----
+
+        /// <summary>패키지의 Tools~/tests/segments_fixture (Python 시험과 같은 자료). 이 소스 파일 자리에서 찾는다.</summary>
+        private static string SegmentsFixtureDir([System.Runtime.CompilerServices.CallerFilePath] string thisFile = "") =>
+            Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(thisFile))), "Tools~", "tests", "segments_fixture");
+
+        [Test]
+        public void Segments_MatchSharedFixture_WithPythonScript()
+        {
+            string dir = SegmentsFixtureDir();
+            Assert.IsTrue(File.Exists(Path.Combine(dir, "expected_rows.tsv")), dir);
+            var data = PerfSessionReader.Read(dir);
+            var rows = PerfSegmentStats.Rows(data, PerfSegmentStats.Compute(data, 3, ""));
+            var expected = File.ReadAllLines(Path.Combine(dir, "expected_rows.tsv")).Where(l => l.Length > 0).Select(l => l.Split('\t')).ToList();
+            Assert.AreEqual(expected.Count, rows.Count);
+            for (int i = 0; i < rows.Count; i++) CollectionAssert.AreEqual(expected[i], rows[i], "줄 " + i);
+        }
+
+        [Test]
+        public void Segments_PrefixSkipsOtherMarks_AndWarmupMovesStart()
+        {
+            var data = new PerfSessionData();
+            for (int s = 1; s <= 10; s++) data.Summaries.Add(Sec(s * 1000.0, 60, 20));
+            data.Events.Add(new PerfEventRecord { kind = "mark", raw = 0, seq = 1, text = "cond_a" });
+            data.Events.Add(new PerfEventRecord { kind = "mark", raw = 0.5, seq = 2, text = "aux" });
+            data.Events.Add(new PerfEventRecord { kind = "mark", raw = 5000, seq = 3, text = "cond_b" });
+
+            var all = PerfSegmentStats.Compute(data, 0, "");
+            Assert.AreEqual(new[] { "cond_a", "aux", "cond_b" }, all.Select(g => g.Name).ToArray());
+            Assert.AreEqual(0, all[0].Seconds, "같은 순간 다음 mark가 끊은 구간");
+
+            var cond = PerfSegmentStats.Compute(data, 0, "cond_");
+            Assert.AreEqual(2, cond.Count);
+            Assert.AreEqual(5, cond[0].Seconds, "endRaw 1000~5000");
+            Assert.AreEqual(5, cond[1].Seconds, "endRaw 6000~10000 (끝은 마지막 요약)");
+
+            var warm = PerfSegmentStats.Compute(data, 2, "cond_");
+            Assert.AreEqual(3, warm[0].Seconds, "시작 2000 → endRaw 3000~5000");
+            Assert.AreEqual("0", PerfSegmentStats.Rows(data, all)[0][1]);
+            Assert.AreEqual("-", PerfSegmentStats.Rows(data, all)[0][2]);
+        }
+
+        [Test]
+        public void Segments_LongSummaryLine_StartsBeforeWarmupEnd_AndUnmeasuredCountersAreDash()
+        {
+            // mark 0, 워밍업 3초: endRaw 4200 줄은 3.4초 로드 프레임을 품어 실제로 4200 − 3500 = 700부터 → 뺀다
+            var data = new PerfSessionData();
+            var load = Sec(4200, 2, 3400);
+            load.wallAvg = 1750;
+            data.Summaries.AddRange(new[] { load, Sec(5200, 60, 20), Sec(6200, 60, 20) });
+            data.Events.Add(new PerfEventRecord { kind = "mark", raw = 0, seq = 1, text = "a" });
+            var g = PerfSegmentStats.Compute(data, 3, "")[0];
+            Assert.AreEqual(2, g.Seconds);
+            Assert.AreEqual(20.0, g.WallMaxMs, 1e-6);
+
+            data.Header = new PerfHeaderRecord
+            {
+                counters = new[] { new PerfCounterDefRecord { id = "CpuRender", valid = false }, new PerfCounterDefRecord { id = "DrawCalls", valid = true } }
+            };
+            var row = PerfSegmentStats.Rows(data, new System.Collections.Generic.List<PerfSegment> { g })[0];
+            Assert.AreEqual("-", row[Array.IndexOf(PerfSegmentStats.Head, "CPU 렌더")]);
+            Assert.AreNotEqual("-", row[Array.IndexOf(PerfSegmentStats.Head, "드로우")]);
+        }
+
+        // ---- CPU 카운터 늦음 ----
+
+        private static System.Collections.Generic.List<PerfFrameRecord> LaggedFrames(int count, int lag, int gapAt = -1)
+        {
+            const uint cpuTotalBit = 1u << (int)PerfCounter.CpuTotal;
+            var walls = new float[count];
+            uint x = 12345;
+            for (int i = 0; i < count; i++)
+            {
+                x = x * 1103515245 + 12345;
+                walls[i] = 12 + (x >> 16) % 20 + (i % 37 == 0 ? 80 : 0); // 12~31ms + 가끔 히치
+            }
+            var frames = new System.Collections.Generic.List<PerfFrameRecord>();
+            for (int i = 0; i < count; i++)
+            {
+                if (i == gapAt) continue;
+                frames.Add(new PerfFrameRecord { f = 1000 + i, wall = walls[i], cpuTotal = i >= lag ? walls[i - lag] * 0.9f : 10, valid = cpuTotalBit });
+            }
+            return frames;
+        }
+
+        [Test]
+        public void CounterLag_FindsShift_OrUnknownWhenUncorrelated()
+        {
+            Assert.AreEqual(5, PerfCounterLag.Estimate(LaggedFrames(300, 5), out double r));
+            Assert.Greater(r, 0.99);
+            Assert.AreEqual(0, PerfCounterLag.Estimate(LaggedFrames(300, 0), out _));
+            Assert.AreEqual(5, PerfCounterLag.Estimate(LaggedFrames(300, 5, gapAt: 150), out _), "빠진 프레임 앞뒤는 짝짓지 않음");
+
+            var flat = LaggedFrames(300, 5);
+            foreach (var f in flat) f.cpuTotal = 10;
+            Assert.AreEqual(PerfCounterLag.LowCorrelation, PerfCounterLag.Estimate(flat, out _), "상관이 없으면 모름");
+            Assert.AreEqual(PerfCounterLag.TooFewPairs, PerfCounterLag.Estimate(LaggedFrames(20, 5), out _), "짝이 적으면 모름");
+        }
+
+        [Test]
+        public void CounterLag_SessionTakesMostCommon()
+        {
+            var files = new[] { LaggedFrames(300, 5), LaggedFrames(300, 4), LaggedFrames(300, 5), LaggedFrames(10, 5) };
+            int lag = PerfCounterLag.EstimateSession(files, out double r, out int agree, out int total);
+            Assert.AreEqual(5, lag);
+            Assert.AreEqual(2, agree);
+            Assert.AreEqual(4, total);
+            StringAssert.StartsWith("5프레임 (상관 ", PerfCounterLag.Describe(lag, r, agree, total));
+            StringAssert.Contains("2/4", PerfCounterLag.Describe(lag, r, agree, total));
+            StringAssert.StartsWith("알 수 없음", PerfCounterLag.Describe(-1, 0, 0, 0));
+
+            // 모를 때 이유: 파일이 모두 짧으면 짝 부족, 하나라도 짝이 되면 상관 부족
+            var shortOnly = new[] { LaggedFrames(10, 5), LaggedFrames(20, 5) };
+            int none = PerfCounterLag.EstimateSession(shortOnly, out r, out agree, out total);
+            Assert.AreEqual(PerfCounterLag.TooFewPairs, none);
+            StringAssert.Contains("짝이 30개 미만", PerfCounterLag.Describe(none, r, agree, total));
+            var flat = LaggedFrames(300, 5);
+            foreach (var f in flat) f.cpuTotal = 10;
+            int low = PerfCounterLag.EstimateSession(new[] { flat, LaggedFrames(10, 5) }, out r, out agree, out total);
+            Assert.AreEqual(PerfCounterLag.LowCorrelation, low);
+            StringAssert.Contains("상관이 0.8 미만", PerfCounterLag.Describe(low, r, agree, total));
+        }
+
         [Test]
         public void PauseIntervals_ComeFromPauseResumeEvents_NotSummaryLines()
         {

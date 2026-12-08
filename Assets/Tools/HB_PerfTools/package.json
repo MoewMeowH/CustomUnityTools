@@ -1,6 +1,6 @@
 {
   "name": "com.hb.perftools",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "displayName": "HB_PerfTools",
   "description": "Always-on performance black box for development and QA builds: 60 s frame ring, automatic hitch capture with screenshot, Perf.Mark / scopes exported to Android ATrace, Perf.SaveNow, 1 s summary journal with crash recovery, localhost remote commands (adb forward) and Python watch scripts. Enabled by the HB_PERF define only.",
   "unity": "6000.3",

@@ -37,6 +37,12 @@ namespace HB.Perf
 
         public const string CounterAttribution = "lastCompleted";
 
+        /// <summary>
+        /// GPU 한 프레임 값이 최근 이만큼 프레임의 벽시계 합보다 크면 있을 수 없는 값으로 본다 (값이 몇 프레임 늦게 와도 그 안에 끝났어야 함).
+        /// 기기에서 long.MaxValue ns · 수 초~수백 초가 한 프레임만 튀었다. 녹화(런타임)와 이전 세션 읽기(Editor)가 같이 쓴다.
+        /// </summary>
+        public const int GpuBoundFrames = 16;
+
         /// <summary>census/&lt;seq 4자리&gt;.json</summary>
         public static string CensusFileName(int seq) => seq.ToString("D4") + ".json";
 

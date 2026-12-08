@@ -258,6 +258,13 @@ namespace HB.Perf.Editor
 
         public string Name => System.IO.Path.GetFileName(Directory);
 
+        /// <summary>
+        /// GPU 이상값을 거르지 않던 1.2.0 전 녹화기의 세션인지 (헤더 packageVersion, 헤더 · 버전을 못 읽으면 전으로 본다).
+        /// 1.2.0부터는 녹화기가 거르므로 Editor가 다시 거르지 않는다 (Editor 기준이 녹화기보다 좁아 멀쩡한 값을 버릴 수 있음).
+        /// </summary>
+        public bool RecordedBeforeGpuFilter =>
+            !Version.TryParse(Header?.packageVersion ?? "", out var v) || v < new Version(1, 2, 0);
+
         /// <summary>이벤트를 raw(같은 RawMs 축) 순으로 — 같은 시각이면 seq 순. 처음 부를 때 한 번 정렬한다.</summary>
         public List<PerfEventRecord> EventsByTime
         {
@@ -415,6 +422,7 @@ namespace HB.Perf.Editor
             ReadNdjson(Path.Combine(sessionDir, SessionSchema.SummaryFile), data.Summaries, data.Warnings, r => r.t, "s",
                 (r, line) => r.dropped = PerfJsonScan.ReadCounts(line, "dropped"));
             ReadNdjson(Path.Combine(sessionDir, SessionSchema.EventsFile), data.Events, data.Warnings, r => r.raw, "ms");
+            if (data.RecordedBeforeGpuFilter) DropImpossibleGpu(data.Summaries, data.Warnings);
 
             ListFiles(Path.Combine(sessionDir, SessionSchema.HitchFolder), "*.ndjson", data.HitchFiles);
             ListFiles(Path.Combine(sessionDir, SessionSchema.HitchFolder), "*" + SessionSchema.ScreenshotExtension, data.ScreenshotFiles);
@@ -546,8 +554,8 @@ namespace HB.Perf.Editor
             return meta;
         }
 
-        /// <summary>히치 청크 · 수동 저장 파일: 첫 줄 메타, 다음 줄부터 프레임.</summary>
-        public static PerfSnapshotData ReadSnapshot(string path)
+        /// <summary>히치 청크 · 수동 저장 파일: 첫 줄 메타, 다음 줄부터 프레임. dropImpossibleGpu = 세션의 <see cref="PerfSessionData.RecordedBeforeGpuFilter"/>.</summary>
+        public static PerfSnapshotData ReadSnapshot(string path, bool dropImpossibleGpu = false)
         {
             var data = new PerfSnapshotData();
             bool first = true;
@@ -565,7 +573,55 @@ namespace HB.Perf.Editor
                 data.Frames.Add(frame);
                 return true;
             });
+            if (dropImpossibleGpu) DropImpossibleGpu(data.Frames, data.Warnings, Path.GetFileName(path));
             return data;
+        }
+
+        private const uint GpuBit = 1u << (int)PerfCounter.Gpu;
+
+        /// <summary>
+        /// 1.2.0 전 녹화기가 걸러내지 못한 GPU 이상값(long.MaxValue ns · 수 초~수백 초가 한 프레임만 튐)이 든 1초 요약 줄의 GPU를 버린다.
+        /// 그 초의 gpuAvg는 이미 깨져 나머지 프레임 값을 되살릴 수 없다. 상한 = 그 초의 프레임 시간 합 + GpuBoundFrames × 최대 프레임.
+        /// </summary>
+        internal static void DropImpossibleGpu(List<PerfSummaryRecord> summaries, List<string> warnings)
+        {
+            int dropped = 0;
+            foreach (var r in summaries)
+            {
+                if (r.gpuValidN <= 0 || r.gpuMax <= (double)r.n * r.wallAvg + SessionSchema.GpuBoundFrames * (double)r.wallMax) continue;
+                r.gpuValidN = 0;
+                r.gpuAvg = r.gpuMax = 0;
+                dropped++;
+            }
+            if (dropped > 0) warnings.Add($"{SessionSchema.SummaryFile}: GPU 시간이 있을 수 없는 값인 초 {dropped}개 — 그 초의 GPU 값을 버림 (1.2.0 전 녹화기)");
+        }
+
+        /// <summary>
+        /// 프레임 GPU가 최근 GpuBoundFrames프레임 벽시계 합보다 크면 표본 없음으로. 파일 앞쪽처럼 앞 프레임이 모자라거나
+        /// 벽시계가 0인 프레임(세션 첫 프레임)이 섞이면 벽시계가 있는 프레임 평균으로 늘려 잡고, 그런 프레임이 없으면 판정하지 않는다.
+        /// </summary>
+        internal static void DropImpossibleGpu(List<PerfFrameRecord> frames, List<string> warnings, string fileName)
+        {
+            int bound = SessionSchema.GpuBoundFrames, dropped = 0, withWall = 0;
+            double sum = 0;
+            for (int i = 0; i < frames.Count; i++)
+            {
+                sum += frames[i].wall;
+                if (frames[i].wall > 0) withWall++;
+                if (i >= bound)
+                {
+                    sum -= frames[i - bound].wall;
+                    if (frames[i - bound].wall > 0) withWall--;
+                }
+                var f = frames[i];
+                if ((f.valid & GpuBit) == 0 || withWall == 0) continue;
+                double window = sum * bound / withWall;
+                if (f.gpu <= window) continue;
+                f.valid &= ~GpuBit;
+                f.gpu = 0;
+                dropped++;
+            }
+            if (dropped > 0) warnings.Add($"{fileName}: GPU 시간이 있을 수 없는 값인 프레임 {dropped}개 — 표본 없음으로 읽음 (1.2.0 전 녹화기)");
         }
 
         /// <summary>줄마다 T로 읽어 list에 더한다. timeOf는 손상 줄 앞뒤 시각 표시용.</summary>

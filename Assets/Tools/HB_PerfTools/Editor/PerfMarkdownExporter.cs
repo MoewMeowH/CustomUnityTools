@@ -171,6 +171,7 @@ namespace HB.Perf.Editor
                                                     PerfSessionStats.IfMeasured(d, PerfCounter.SetPassCalls, F(s.SetPassAvg, 0)), "프레임 수로 가중" },
                 new[] { "히치", s.Hitches.ToString(Inv), $"히치 파일 그룹 {d.HitchGroups.Count}" },
                 new[] { "GC 수거", $"{s.GcCollects} 회 · {F(s.GcCollectMs)} ms", "" },
+                new[] { "CPU 카운터 늦음 (추정)", LagText(d), "히치 · 수동 저장 프레임의 프레임 시간과 N프레임 뒤 cpuTotal 상관" },
             });
 
             // 메모리
@@ -183,6 +184,7 @@ namespace HB.Perf.Editor
                 new[] { "GC Used", Mb(s.GcUsedFirst), Mb(s.GcUsedLast), Mb(s.GcUsedMax) },
             });
 
+            WriteSegments(sb, d);
             WriteSignals(sb, d);
             WriteCensus(sb, d);
             WriteHitches(sb, d);
@@ -200,12 +202,12 @@ namespace HB.Perf.Editor
 
             sb.AppendLine("## 참고 · 한계");
             sb.AppendLine();
-            sb.AppendLine("- GPU 시간은 값이 0인 프레임을 표본 없음으로 빼고 낸 값이다 (유효 표본 수를 같이 본다). Frame Timing Stats가 꺼진 기기에서는 표본이 없을 수 있다.");
+            sb.AppendLine("- GPU 시간은 값이 0인 프레임과 최근 16프레임 동안 흐른 시간보다 큰(있을 수 없는) 값을 표본 없음으로 빼고 낸 값이다 (유효 표본 수를 같이 본다). Frame Timing Stats가 꺼진 기기에서는 표본이 없을 수 있다.");
             sb.AppendLine("- 1% low는 1초 요약의 초별 최대 프레임으로 낸 근사다. 한 초에 느린 프레임이 몰리면 실제보다 작게 나온다.");
             sb.AppendLine("- CPU · Draw 등 세션 평균은 초별 평균을 프레임 수로 가중했다. 헤더에서 안 열린 카운터는 '측정 안 됨'으로 적었고, 일부 초만 값이 없으면 평균이 낮게 나올 수 있다.");
             sb.AppendLine("- 기록 길이는 세션 시작부터 마지막 기록까지, 일시정지는 정상 종료면 header 합계 · 아니면 pause · resume 이벤트로 셌다.");
             sb.AppendLine("- `gcUsedDelta`(1초 요약)는 관리 힙 사용량의 순증감이다. 할당량이 아니며 GC와 겹치면 0이나 음수가 된다.");
-            sb.AppendLine("- 카운터 값은 \"마지막으로 끝난 측정값\"이다 (`counterAttribution: lastCompleted`). 어느 프레임 값인지(몇 프레임 늦은지)는 확인하지 않았다.");
+            sb.AppendLine("- 카운터 값은 \"마지막으로 끝난 측정값\"이다 (`counterAttribution: lastCompleted`). CPU는 위 'CPU 카운터 늦음'만큼 늦게 들어온 값이라, 프레임 파일에서 끊긴 프레임의 CPU는 그만큼 뒤 줄에 있다. GPU는 몇 프레임 늦은지 추정하지 않았다.");
             sb.AppendLine("- 히치 스크린샷은 히치를 감지한 **직후** 프레임이다. 히치가 난 그 프레임이 아니다.");
             sb.AppendLine("- HLog 로그는 녹화기가 받은 시각에 놓았다. 메인 스레드에서 늦게 전달될 수 있다.");
             sb.AppendLine("- 시각은 세션 시작부터의 단조 시계(일시정지 시간 포함)다. 히치 앞뒤 · 1초 버킷은 일시정지를 뺀 활성 시간으로 셌다.");
@@ -215,6 +217,24 @@ namespace HB.Perf.Editor
             sb.AppendLine("- 인구 조사는 타입마다 상위 K개 이름만 남긴다. '경계'는 한쪽 조사에서 잘림 기준 이하라 실제로는 그쪽에도 있었을 수 있는 이름이다. 자동 조사는 마지막 씬 이벤트부터 지연 시간 뒤에 잡았다 (씬이 안정됐는지는 보지 않는다).");
             sb.AppendLine("- 기기 신호(발열 · 메모리 · 배터리)는 주기 폴링의 마지막 값이다 (발열 여유 10초 · 메모리 5초 · 배터리 10초, 발열 상태는 변화 리스너). -1 · 빈 칸은 값 없음 · 미지원이다.");
             return sb.ToString();
+        }
+
+        private static string LagText(PerfSessionData d)
+        {
+            int lag = PerfCounterLag.EstimateSession(PerfCounterLag.ReadAllFrames(d), out double r, out int agree, out int total);
+            return PerfCounterLag.Describe(lag, r, agree, total);
+        }
+
+        /// <summary>Perf.Mark 구간별 수치 (mark가 없으면 절을 쓰지 않음). 워밍업 · 접두어는 기본값 — 바꿔 보려면 뷰어 개요 탭이나 Tools~/perf_segments.py.</summary>
+        private static void WriteSegments(StringBuilder sb, PerfSessionData d)
+        {
+            var segments = PerfSegmentStats.Compute(d, PerfSegmentStats.DefaultWarmupSec, "");
+            if (segments.Count == 0) return;
+            sb.AppendLine("## Mark 구간");
+            sb.AppendLine();
+            sb.AppendLine("> " + PerfSegmentStats.Note(PerfSegmentStats.DefaultWarmupSec, ""));
+            sb.AppendLine();
+            Table(sb, PerfSegmentStats.Head, PerfSegmentStats.Rows(d, segments));
         }
 
         private static void WriteSignals(StringBuilder sb, PerfSessionData d)

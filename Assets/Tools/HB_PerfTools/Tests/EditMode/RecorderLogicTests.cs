@@ -182,6 +182,45 @@ namespace HB.Perf.Tests
             Assert.AreEqual(2, SecondBucket.SlowCountFor(150));
         }
 
+        [Test]
+        public void GpuSample_RejectsMissingAndImpossibleValues()
+        {
+            const double window = 16 * 16.7; // 최근 16프레임 벽시계 합
+            Assert.IsFalse(PerfSessionRuntime.IsGpuSample(0, window), "0은 결측");
+            Assert.IsFalse(PerfSessionRuntime.IsGpuSample(-5, window));
+            Assert.IsTrue(PerfSessionRuntime.IsGpuSample(12_000_000, window), "12ms");
+            Assert.IsTrue(PerfSessionRuntime.IsGpuSample(100_000_000, window), "100ms (실제로 막힌 프레임)도 창 안이면 표본");
+            Assert.IsTrue(PerfSessionRuntime.IsGpuSample((long)(window * 1e6), window), "경계는 표본");
+            Assert.IsFalse(PerfSessionRuntime.IsGpuSample((long)(window * 1e6) + 1000, window));
+            // 기기에서 나온 이상값: long.MaxValue ns, 8.9초 · 706초
+            Assert.IsFalse(PerfSessionRuntime.IsGpuSample(long.MaxValue, window));
+            Assert.IsFalse(PerfSessionRuntime.IsGpuSample(8_939_306_000, window));
+            Assert.IsFalse(PerfSessionRuntime.IsGpuSample(706_827_875_000, window));
+        }
+
+        [Test]
+        public void GpuWindow_UsesActiveTime_NotBackgroundTime()
+        {
+            // 16ms 프레임 10개 → 60초 백그라운드 → 16ms 프레임 10개 → 그다음 프레임. 링은 일시정지에도 남는다
+            var ring = new FrameRing(64);
+            double raw = 0, active = 0;
+            for (int i = 0; i < 20; i++)
+            {
+                if (i == 10) raw += 60_000;
+                raw += 16;
+                active += 16;
+                ring.Add(new FrameSample { RawMs = raw, ActiveMs = active });
+            }
+            // 창 시작(16프레임 전)은 백그라운드 앞 프레임 — RawMs로 재면 60초가 더해진다
+            Assert.AreEqual(16 * 16, PerfSessionRuntime.GpuWindowMs(ring, active + 16), 1e-9, "최근 16프레임의 활성 시간");
+            Assert.IsFalse(PerfSessionRuntime.IsGpuSample(8_939_306_000, PerfSessionRuntime.GpuWindowMs(ring, active + 16)),
+                "복귀 직후에도 수 초 값은 거름");
+
+            var few = new FrameRing(64);
+            few.Add(new FrameSample { RawMs = 16, ActiveMs = 16 });
+            Assert.AreEqual(32, PerfSessionRuntime.GpuWindowMs(few, 32), 1e-9, "프레임이 모자라면 세션 시작부터");
+        }
+
         // ---- T3+ 가상 시계: 30초 → 120초 일시정지 → 5초 ----
 
         [Test]

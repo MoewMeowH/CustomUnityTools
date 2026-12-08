@@ -55,6 +55,13 @@ namespace HB.Perf.Editor
         private bool m_Dragging;
         private double m_HoverT = double.NaN;
 
+        // 개요 탭 Mark 구간
+        [SerializeField] private float m_SegmentWarmup = (float)PerfSegmentStats.DefaultWarmupSec;
+        [SerializeField] private string m_SegmentPrefix = "";
+        private bool m_HasMarks;
+        private List<string[]> m_SegmentRows = new List<string[]>();
+        private Vector2 m_SegmentScroll;
+
         // 이벤트 탭
         private EventFilter m_EventFilter;
         private string m_EventSearch = "";
@@ -122,6 +129,8 @@ namespace HB.Perf.Editor
             m_SignalStats = PerfSignalStats.Compute(m_Data);
             m_SignalRows = m_SignalStats.Rows();
             m_Pauses = m_Data.PauseIntervals();
+            m_HasMarks = m_Data.Events.Any(e => e.kind == "mark");
+            ComputeSegments();
             ResetCensusSelection();
             BuildBanners();
             m_SelectedDir = dir;
@@ -380,15 +389,51 @@ namespace HB.Perf.Editor
             Row("GC 수거", $"{s.GcCollects} 회 · {Ms(s.GcCollectMs)}");
 
             DrawSignalOverview();
+            DrawSegments();
 
             EditorGUILayout.Space(6);
             EditorGUILayout.HelpBox(
-                "· 카운터 값은 \"마지막으로 끝난 측정값\"이며 몇 프레임 늦은 값인지는 가정하지 않습니다 (counterAttribution: lastCompleted).\n" +
+                "· 카운터 값은 \"마지막으로 끝난 측정값\"입니다 (counterAttribution: lastCompleted). CPU는 기기에 따라 몇 프레임 늦게 들어옵니다 — 히치 · 수동 저장 상세에서 구간마다 추정해 맞춥니다. GPU는 추정하지 않습니다.\n" +
                 "· gcUsedDelta는 관리 힙 사용량의 순증감입니다 — 할당량이 아니며 GC와 겹치면 0 · 음수가 됩니다.\n" +
-                "· GPU 시간이 0인 프레임은 표본 없음으로 빼고 셉니다.\n" +
+                "· GPU 시간이 0인 프레임과 최근 16프레임 동안 흐른 시간보다 큰(있을 수 없는) 값은 표본 없음으로 빼고 셉니다.\n" +
                 "· HLog 로그는 받은 시각에 놓입니다 (메인 스레드에서 늦게 전달될 수 있음).\n" +
                 "· 1% low는 1초 요약에서 낸 근사입니다 (전 해상도 프레임은 히치 · 수동 저장 구간에만 있음).\n" +
                 "· CPU · Draw 등 세션 평균은 초별 평균을 프레임 수로 가중한 값입니다. 헤더에서 안 열린 카운터는 \"측정 안 됨\"으로, 일부 초만 값이 없으면 평균이 낮게 나올 수 있습니다.", MessageType.None);
+        }
+
+        private void ComputeSegments() =>
+            m_SegmentRows = PerfSegmentStats.Rows(m_Data, PerfSegmentStats.Compute(m_Data, m_SegmentWarmup, m_SegmentPrefix));
+
+        private void DrawSegments()
+        {
+            if (!m_HasMarks) return;
+            EditorGUILayout.Space(6);
+            EditorGUILayout.LabelField($"Mark 구간 ({m_SegmentRows.Count})", EditorStyles.boldLabel);
+            EditorGUILayout.BeginHorizontal();
+            EditorGUI.BeginChangeCheck();
+            float labelWidth = EditorGUIUtility.labelWidth;
+            EditorGUIUtility.labelWidth = 80;
+            m_SegmentWarmup = Mathf.Max(0, EditorGUILayout.FloatField("워밍업 (초)", m_SegmentWarmup, GUILayout.Width(160)));
+            m_SegmentPrefix = EditorGUILayout.TextField("mark 접두어", m_SegmentPrefix ?? "", GUILayout.Width(300));
+            EditorGUIUtility.labelWidth = labelWidth;
+            if (EditorGUI.EndChangeCheck()) ComputeSegments();
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
+            EditorGUILayout.LabelField(PerfSegmentStats.Note(m_SegmentWarmup, m_SegmentPrefix), EditorStyles.wordWrappedMiniLabel);
+
+            float line = EditorGUIUtility.singleLineHeight + 2;
+            m_SegmentScroll = EditorGUILayout.BeginScrollView(m_SegmentScroll, GUILayout.Height(Mathf.Min(400, line * (m_SegmentRows.Count + 1) + 20)));
+            SegmentRow(PerfSegmentStats.Head, EditorStyles.miniBoldLabel);
+            foreach (var row in m_SegmentRows) SegmentRow(row, EditorStyles.miniLabel);
+            EditorGUILayout.EndScrollView();
+        }
+
+        private static void SegmentRow(string[] cells, GUIStyle style)
+        {
+            EditorGUILayout.BeginHorizontal();
+            for (int i = 0; i < cells.Length; i++)
+                GUILayout.Label(new GUIContent(cells[i], cells[i]), style, GUILayout.Width(i == 0 ? 240 : 64));
+            EditorGUILayout.EndHorizontal();
         }
 
         // ---- 타임라인 ----
