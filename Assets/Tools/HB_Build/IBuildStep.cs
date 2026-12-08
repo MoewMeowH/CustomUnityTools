@@ -46,6 +46,19 @@ namespace HB.CustomBuild.Editor
         public bool IsLiveDevBuild => BuildType == EBuildType.LIVE && IsDevBuild;
 
         /// <summary>
+        /// LIVE 빌드에 넣을 툴 (프로필의 Live Tool 목록, 툴 심볼 표의 ToolId). LIVE가 아니면 쓰지 않는다
+        /// </summary>
+        public HashSet<string> LiveToolIds { get; } = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// LIVE인데 진단 툴(Live Tool 목록)이 들어가는 빌드. 막지 않되 산출물 이름 _DIAG · 경고로 눈에 띄게 남긴다
+        /// </summary>
+        public bool IsLiveToolBuild => BuildType == EBuildType.LIVE && LiveToolIds.Count > 0;
+
+        /// <summary> 툴 심볼 표 상태 (빌드 시작 검사가 채운다. 외부 스텝이 바꾸지 못하게 internal) </summary>
+        internal ToolDefineBuildState ToolDefines { get; set; }
+
+        /// <summary>
         /// 빌드를 막지는 않지만 사람이 확인해야 할 경고. 빌드가 끝나면 BuildOutput/HB_BUILD_WARNINGS.txt로 남는다 (Jenkins는 UNSTABLE 처리)
         /// </summary>
         public List<string> Warnings { get; } = new List<string>();
@@ -59,13 +72,13 @@ namespace HB.CustomBuild.Editor
         /// <summary>
         /// 빌드 결과물 경로를 계산합니다.
         /// Windows는 버전별 하위 폴더에 실행 파일과 데이터 폴더를 모으고, Android는 단일 파일, iOS는 Xcode 프로젝트 폴더입니다.
-        /// 이름 규칙은 BuildHelper.ComposeArtifactName (LIVE + Development는 _DEVBUILD, 커밋 해시, Jenkins 표시).
+        /// 이름 규칙은 BuildHelper.ComposeArtifactName (LIVE + Development는 _DEVBUILD, LIVE + 진단 툴은 _DIAG, 커밋 해시, Jenkins 표시).
         /// </summary>
         public string GetLocationPathName()
         {
             string outDir = BuildHelper.ResolveProjectRelativePath(OutputPath);
             string baseName = BuildHelper.ComposeArtifactName(Application.productName, Version, VersionCode, BuildType,
-                IsLiveDevBuild, SourceRevision, JenkinsBuildNumber);
+                IsLiveDevBuild, IsLiveToolBuild, SourceRevision, JenkinsBuildNumber);
             return Target switch
             {
                 BuildTarget.Android => Path.Combine(outDir, baseName + (IsAab ? ".aab" : ".apk")),

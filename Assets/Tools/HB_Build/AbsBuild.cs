@@ -66,6 +66,10 @@ namespace HB.CustomBuild.Editor
                 ValidateStepRegistry();
                 ValidateDisabledSteps(context);
                 ValidateLiveDefines(context);
+                ToolDefineBuildValidation.ValidateStart(context);
+                // 검사를 통과한 뒤에 남긴다 (검사에서 바로 실패한 빌드에 진단 빌드 경고 · 경고 파일 줄이 남지 않게)
+                if (context.IsLiveToolBuild)
+                    WarnLiveToolBuild(context, "started");
 
                 // 1. 사전 빌드 스텝들 순차 실행 (IPreBuildStep)
                 BuildStepRegistry.ExecutePreBuildSteps(context);
@@ -78,6 +82,9 @@ namespace HB.CustomBuild.Editor
                 {
                     throw ThrowError("No scenes to build. Enable scenes in Build Settings or set the scene list in the build profile.");
                 }
+
+                // 사전 스텝이 툴 심볼 · 빌드 타입 · LIVE 예외를 표와 다르게 바꾸지 않았는지 (Unity Build Profile · extraScriptingDefines 포함)
+                ToolDefineBuildValidation.ValidateBeforeBuildPlayer(context);
 
                 // Windows는 같은 이름의 빌드 폴더가 있으면 덮어쓰지 않고 "이름 (2)" 폴더로 분리한다 (이전 빌드 잔여 파일 섞임 방지)
                 if (context.Target is BuildTarget.StandaloneWindows or BuildTarget.StandaloneWindows64)
@@ -114,6 +121,8 @@ namespace HB.CustomBuild.Editor
 
                 if (context.IsLiveDevBuild)
                     WarnLiveDevBuild(context, "finished");
+                if (context.IsLiveToolBuild)
+                    WarnLiveToolBuild(context, "finished");
 
                 pipelineSucceeded = true;
                 return report;
@@ -182,6 +191,20 @@ namespace HB.CustomBuild.Editor
         private static void WarnLiveDevBuild(BuildContext context, string phase)
         {
             string message = $"LIVE build with Development Build ON{(context.IsDeepProfile ? " + Deep Profiling" : string.Empty)} ({phase}). Output is marked _DEVBUILD. Do NOT ship this build to store users.";
+            LogWarning("##########################################################################");
+            if (phase == "started")
+                context.AddWarning($"[Pipeline] {message}");
+            else
+                LogWarning($"[Pipeline] {message}");
+            LogWarning("##########################################################################");
+        }
+
+        /// <summary>
+        /// LIVE + 진단 툴(프로필 Live Tool 목록) 빌드도 막지 않되, 산출물 이름 _DIAG · 경고 파일로 눈에 띄게 남깁니다.
+        /// </summary>
+        private static void WarnLiveToolBuild(BuildContext context, string phase)
+        {
+            string message = $"LIVE build with diagnostic tool(s): {ToolDefineBuildValidation.DescribeLiveTools(context)} ({phase}). Output is marked _DIAG. Do NOT ship this build to store users.";
             LogWarning("##########################################################################");
             if (phase == "started")
                 context.AddWarning($"[Pipeline] {message}");

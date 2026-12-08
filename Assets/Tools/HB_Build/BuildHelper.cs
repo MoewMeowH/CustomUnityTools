@@ -181,6 +181,14 @@ namespace HB.CustomBuild.Editor
         /// </summary>
         public static string ComposeArtifactName(string productName, string version, string versionCode, EBuildType buildType,
             bool isLiveDevBuild, string sourceRevision, string jenkinsBuildNumber)
+            => ComposeArtifactName(productName, version, versionCode, buildType, isLiveDevBuild, false, sourceRevision, jenkinsBuildNumber);
+
+        /// <summary>
+        /// 산출물 이름 (확장자 없음): {제품명}_v{버전}[_{버전코드}]_{빌드타입}[_DEVBUILD][_DIAG][_{소스}][_Jenkins{번호}].
+        /// _DIAG는 LIVE에 진단 툴(프로필 Live Tool 목록)이 들어간 빌드.
+        /// </summary>
+        public static string ComposeArtifactName(string productName, string version, string versionCode, EBuildType buildType,
+            bool isLiveDevBuild, bool isLiveToolBuild, string sourceRevision, string jenkinsBuildNumber)
         {
             string name = $"{productName}_v{version}";
             if (!string.IsNullOrEmpty(versionCode))
@@ -188,6 +196,8 @@ namespace HB.CustomBuild.Editor
             name += "_" + buildType;
             if (isLiveDevBuild)
                 name += "_DEVBUILD";
+            if (isLiveToolBuild)
+                name += "_DIAG";
             if (!string.IsNullOrEmpty(sourceRevision))
                 name += "_" + sourceRevision;
             if (jenkinsBuildNumber != null)
@@ -267,6 +277,14 @@ namespace HB.CustomBuild.Editor
         /// <summary> HB_Build가 지원하는 빌드 대상 (Windows · Android · iOS). 그 밖의 대상은 빌드 시작 전에 실패한다 </summary>
         public static bool IsSupportedTarget(BuildTarget buildTarget) => buildTarget is
             BuildTarget.StandaloneWindows or BuildTarget.StandaloneWindows64 or BuildTarget.Android or BuildTarget.iOS;
+
+        /// <summary> DefineContainer 항목 · 툴 심볼 표 칸의 플랫폼 종류 (ProjectDefine.GetDefineArray와 같은 변환) </summary>
+        internal static EPlatformType GetPlatformType(BuildTarget buildTarget) => buildTarget switch
+        {
+            BuildTarget.iOS or BuildTarget.Android => EPlatformType.MOBILE,
+            BuildTarget.StandaloneWindows or BuildTarget.StandaloneWindows64 => EPlatformType.PC,
+            _ => EPlatformType.NONE,
+        };
 
         public static BuildTargetGroup GetTargetGroup(BuildTarget buildTarget) => buildTarget switch
         {

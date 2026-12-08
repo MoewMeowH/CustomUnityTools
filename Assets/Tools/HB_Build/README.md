@@ -5,6 +5,7 @@ Unity 멀티 플랫폼 커스텀 빌드 매니저와 Jenkins CI/CD 파이프라�
 | 할 수 있는 일 | 설명서 |
 |---|---|
 | 빌드 설정을 프로필 에셋으로 저장하고, 빌드 타입별 심볼 · 씬을 관리 | [빌드 프로필 · 심볼 · 씬](manual/profiles-and-defines.md) |
+| 툴(HB_Cheat · HB_PerfTools · HB_InGameConsole) 빌드 심볼을 표 하나로 관리, LIVE 진단 빌드 | [툴 심볼 표](manual/profiles-and-defines.md#툴-심볼-표) |
 | 빌드 전후 스텝을 자동 등록하고 프로필에서 끄고 켜기 | [빌드 스텝](manual/build-steps.md) |
 | 배치 모드 명령줄 빌드, `.bat` · `.ps1` 생성 | [CLI 빌드](manual/cli.md) |
 | 빌드 뒤 설정 복원, 경고 파일, 산출물 이름, 빌드 전 git 정리 | [빌드 동작](manual/build-behavior.md) |
@@ -38,8 +39,10 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_Build
 | 창 영역 | 기능 |
 |---|---|
 | 빌드 프로필 | `+ 새 프로필`(현재 활성 플랫폼 · DEV로 `BuildProfile_<플랫폼>_<타입>` 생성) · `프로필 저장`(디스크에 쓰기, 빌드할 때도 저장) · `복제`, 오브젝트 필드 · 목록으로 선택 |
+| 툴 심볼 | 툴 심볼 표 등록 · 만들기 · 해제, 툴 × DEV/QA × PC/MOBILE 체크 칸 (프로필 없이도 보임) |
 | 타겟 플랫폼 & 환경 | Target Platform(`PC` · `Android` · `iOS`) · Build Type |
 | 선택적 설정 에셋 | Scene Define · Define Container · Xcode Settings (iOS) 슬롯, 비어 있으면 `+ 에셋 생성`. 빌드는 이 슬롯만 봅니다 |
+| LIVE 진단 툴 | LIVE 프로필에서 이번 빌드에 넣을 툴 (산출물 이름 `_DIAG`) |
 | 빌드 파이프라인 실행 순서 | 사전 스텝 → BuildPlayer → 사후 스텝 목록 (아래 설명) |
 | 코드 미리보기 | 스텝 이름을 누르면 C# 소스를 보입니다 (이 클래스만 · 전체 파일, IDE에서 열기, 에셋 위치 Ping) |
 | 버전 정보 | App Version · Version Code, iOS면 Provision UUID · Provision Type |

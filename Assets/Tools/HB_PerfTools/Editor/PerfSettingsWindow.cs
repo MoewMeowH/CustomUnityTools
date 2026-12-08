@@ -17,6 +17,19 @@ namespace HB.Perf.Editor
             window.minSize = new Vector2(420, 360);
         }
 
+        // 툴 심볼 표 등록 여부 (OnEnable · OnFocus · OnProjectChange에서만 다시 묻는다)
+        private bool m_ToolTableRegistered;
+
+        private void OnEnable() => m_ToolTableRegistered = PerfBuildToolDefinesLink.QueryTableRegistered();
+
+        private void OnFocus() => m_ToolTableRegistered = PerfBuildToolDefinesLink.QueryTableRegistered();
+
+        private void OnProjectChange()
+        {
+            m_ToolTableRegistered = PerfBuildToolDefinesLink.QueryTableRegistered();
+            Repaint();
+        }
+
         private void OnDisable()
         {
             if (m_SettingsEditor != null) DestroyImmediate(m_SettingsEditor);
@@ -31,7 +44,7 @@ namespace HB.Perf.Editor
             EditorGUILayout.EndScrollView();
         }
 
-        private static void DrawDefines()
+        private void DrawDefines()
         {
             EditorGUILayout.LabelField("Recording Define (" + PerfDefines.CoreDefine + ")", EditorStyles.boldLabel);
             EditorGUILayout.HelpBox(
@@ -42,8 +55,10 @@ namespace HB.Perf.Editor
             if (manualHLog)
                 EditorGUILayout.HelpBox("HB_InGameConsole이 Assets 안에 있어 versionDefines가 걸리지 않습니다. 켜고 끌 때 " + PerfDefines.HLogDefine + "도 함께 다룹니다.", MessageType.Info);
 
-            EditorGUILayout.HelpBox("HB_Build로 빌드하면 DefineContainer 항목이 심볼을 정합니다. 녹화할 DEV · QA 항목에 " + PerfDefines.CoreDefine +
-                                    (manualHLog ? "와 " + PerfDefines.HLogDefine : "") + "를 넣고, LIVE 항목에서는 빼세요.", MessageType.None);
+            // 표 연동이 꺼진 HB_Build(1.2.0 미만 · Assets 배치)나 표 미등록이면 빌드 심볼은 DefineContainer가 정한다
+            if (PerfBuildToolDefinesLink.HasBuildManager && !(PerfBuildToolDefinesLink.IsLinked && m_ToolTableRegistered))
+                EditorGUILayout.HelpBox("HB_Build로 빌드하면 DefineContainer 항목이 심볼을 정합니다. 녹화할 DEV · QA 항목에 " + PerfDefines.CoreDefine +
+                                        (manualHLog ? "와 " + PerfDefines.HLogDefine : "") + "를 넣고, LIVE 항목에서는 빼세요.", MessageType.None);
 
             foreach (var target in PerfDefines.GetTargets())
             {
@@ -63,6 +78,9 @@ namespace HB.Perf.Editor
 
             if (PerfDefines.ActiveProfileHasCore())
                 EditorGUILayout.HelpBox("활성 Build Profile의 Scripting Defines에 HB_PERF가 있습니다. 플랫폼 줄을 꺼도 그 프로필로 빌드하면 켜져 있습니다.", MessageType.Warning);
+
+            EditorGUILayout.Space(4);
+            PerfBuildToolDefinesLink.DrawNotice(m_ToolTableRegistered);
         }
 
         private void DrawSettings()

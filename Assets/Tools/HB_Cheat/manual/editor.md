@@ -18,24 +18,23 @@ Runtime 값은 Init Mode, Prefer Console Tab, Show Floating Button, 열기 키, 
 - Input System 키보드에 없는 키면 Play 중에 경고 후 끕니다.
 - 키를 읽을 입력 시스템이 없으면(Active Input Handling이 Input System인데 패키지가 없는 등) 키 이름과 따로 그 사실을 경고합니다.
 
-### HB_Build DefineContainer 연동
+### HB_Build 툴 심볼 표 연동
 
-HB_Build(`com.hb.custombuild`)가 있으면 치트를 켜고 끌 때 `Assets` 아래 모든 DefineContainer(`ProjectDefine`) 에셋에도 반영합니다.
-토글은 그 플랫폼 종류(PC 또는 MOBILE) 항목만 고칩니다. WebGL · Dedicated Server 토글은 DefineContainer를 건드리지 않습니다.
-HB_Build는 빌드 때 DefineContainer 항목이 있으면 그 목록으로 심볼을 통째로 바꾸므로, Player Settings만 켜면 그 빌드에서 치트가 빠지기 때문입니다.
+HB_Build(`com.hb.custombuild`) **1.2.0 이상이 UPM 패키지로** 있으면 통합 어셈블리(`HB.Cheat.BuildIntegration.Editor`)가 컴파일되어 `HB_CHEAT`를 HB_Build의 **툴 심볼 표**에 선언합니다.
 
-| DefineContainer 항목 | 따르는 플랫폼 | 켜짐 | 꺼짐 |
-|---|---|---|---|
-| `DEV` · `QA` / `PC` | Standalone | `HB_CHEAT` 추가 | `HB_CHEAT` 제거 |
-| `DEV` · `QA` / `MOBILE` | Android **또는** iOS | `HB_CHEAT` 추가 | `HB_CHEAT` 제거 |
-| `LIVE` / `PC` · `MOBILE` | 위와 같음 | 그대로 (넣지 않음) | `HB_CHEAT` 제거 |
+| 항목 | 값 |
+|---|---|
+| ToolId | `com.hb.cheat` |
+| 심볼 | `HB_CHEAT` (콘솔이 Assets 폴더에 있으면 `HB_CHEAT_HAS_CONSOLE`도 같이) |
+| DEV · QA 기본값 | 켬 (Development Build가 아닌 빌드는 릴리즈 가드에 걸림 — 아래) |
+| LIVE | 넣을 수 없음. DefineContainer LIVE 항목에 `HB_CHEAT` · `HB_CHEAT_HAS_CONSOLE`이 있으면 LIVE 빌드가 실패합니다 |
 
-- 이미 있는 항목만 고칩니다. 항목이 없으면 빌드가 Player Settings 심볼을 그대로 쓰므로 새로 만들지 않습니다.
-- 콘솔이 Assets 폴더에 있으면 `HB_CHEAT_HAS_CONSOLE`도 함께 넣고 뺍니다.
-- MOBILE 항목은 Android · iOS가 같이 씁니다. 둘 중 하나만 켜져 있으면 다른 쪽 DEV · QA 빌드에도 치트가 들어갑니다 (창에 경고).
-- Settings 탭의 **HB_Build DefineContainer** 절에 항목별 상태가 보입니다. DefineContainer를 손으로 고쳐 어긋났으면 `DefineContainer에 맞추기`를 누릅니다 (PC · MOBILE 전체를 Player Settings 상태로 맞춤).
-- LIVE 항목에 `HB_CHEAT`가 있으면 경고합니다. 치트를 켜 둔 동안에는 맞추기가 LIVE를 건드리지 않으니 직접 빼세요.
-- HB_Build 어셈블리를 참조하지 않고 타입 전체 이름(`HB.CustomBuild.Editor.ProjectDefine`)으로 찾습니다. HB_Build가 UPM 패키지든 Assets 폴더든, asmdef 이름이 달라도 동작합니다.
+- 위 `Turn On` 토글은 Player Settings(에디터 컴파일)만 바꿉니다. DefineContainer는 고치지 않습니다.
+- 표가 등록돼 있으면 DEV · QA 빌드의 치트 심볼은 표가 정합니다. Settings 탭의 `툴 심볼 표 열기`로 Build Manager의 표를 엽니다.
+- 표 칸이 켜져 있어도 Development Build가 아니면 `Treat Non Development As Release`(기본 켬) 때문에 빌드가 실패합니다. 그런 DEV · QA 빌드는 표에서 치트를 끄거나, 치트가 필요하면 [릴리즈 빌드](release-build.md)대로 설정을 바꾸세요.
+- 표가 등록돼 있지 않으면 빌드 심볼은 지금처럼 DefineContainer · Player Settings가 정합니다. DefineContainer 항목이 있으면 거기에 `HB_CHEAT`를 직접 넣으세요.
+- HB_Build가 1.2.0 미만이거나 Assets 폴더에 있으면 연동되지 않습니다 (`versionDefines`는 UPM 패키지만 감지). 창에 안내와 `Build Manager 열기`가 보입니다.
+- 2.0.x의 DefineContainer 자동 반영(토글 때 DEV · QA 항목에 넣고 빼기, `DefineContainer에 맞추기`)은 2.1.0에서 없어졌습니다. 업그레이드는 HB_Build 1.2.0을 먼저 올리고 표를 등록하세요.
 
 ### 1.0.x에서 올리기
 

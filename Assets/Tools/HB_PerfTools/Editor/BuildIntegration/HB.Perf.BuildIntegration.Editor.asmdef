@@ -1,0 +1,27 @@
+{
+    "name": "HB.Perf.BuildIntegration.Editor",
+    "rootNamespace": "HB.Perf.Editor",
+    "references": [
+        "HB.Perf.Editor",
+        "HB.CustomBuild.Editor"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "HB_CUSTOM_BUILD_TOOL_DEFINES"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.hb.custombuild",
+            "expression": "1.2.0",
+            "define": "HB_CUSTOM_BUILD_TOOL_DEFINES"
+        }
+    ],
+    "noEngineReferences": false
+}

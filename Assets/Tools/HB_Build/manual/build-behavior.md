@@ -52,6 +52,16 @@
   - 새 프로필을 만들 때만 기본 위치 → 프로젝트에 하나뿐인 에셋으로 슬롯을 채웁니다.
   - 슬롯이 깨진 참조(Missing)면 빌드가 실패합니다.
 - HB_InGameConsole을 쓰면 LIVE 항목에서 `USE_HLOG`를 빼서 출시 빌드의 HLog를 끕니다 (켜진 채 릴리즈 빌드하면 InGameConsole이 경고).
+- 툴 심볼 표를 등록하면 툴 심볼(`HB_CHEAT` · `HB_PERF` · `USE_HLOG` 등)은 표가 정합니다. 실패 · 경고 조건은 [툴 심볼 표](profiles-and-defines.md#툴-심볼-표)에 있습니다.
+
+## LIVE 진단 빌드
+
+LIVE 프로필의 'LIVE 진단 툴'에 툴을 넣은 빌드입니다 ([툴 심볼 표](profiles-and-defines.md#툴-심볼-표)). 막지 않되 LIVE + Development와 같이 표시합니다.
+
+- 산출물 이름에 `_DIAG`가 붙습니다 (`_DEVBUILD` 뒤, 예: `Game_v1.0.0_42_LIVE_DIAG_a1b2c3d.apk`).
+- 시작 검사를 통과한 뒤 · 빌드 끝에 경고 블록이 찍히고, 경고 파일 → Jenkins UNSTABLE.
+- 로컬 빌드는 확인 창을 띄웁니다. LIVE + Development와 함께면 한 창에 같이 보입니다.
+  - HB_PerfTools를 넣으면 원격 명령은 빌드 심볼에 `LIVE`가 있을 때만 꺼진다는 안내가 붙습니다.
 
 ## LIVE와 Development Build
 
@@ -65,7 +75,7 @@
 ## 경고 파일
 
 빌드를 막지 않는 경고가 있으면 `BuildOutput/HB_BUILD_WARNINGS.txt`에 남깁니다.
-예: LIVE + Development, 심볼 항목 없음, 등록되지 않은 비활성 ID
+예: LIVE + Development, LIVE 진단 빌드, 심볼 항목 없음, 등록되지 않은 비활성 ID, DefineContainer에 남은 툴 심볼
 
 - 생성한 Jenkinsfile은 이 파일이 있으면 내용을 출력하고 UNSTABLE로 표시합니다.
 - 프로젝트의 `BuildOutput/`에 씁니다.
@@ -91,7 +101,7 @@ HB_Build 스텝(심볼, 검증, 설정 복원)이 실행되지 않으므로 팀 
 ## 산출물 이름
 
 ```text
-{제품명}_v{버전}[_{버전코드}]_{빌드타입}[_DEVBUILD]_{커밋}[_Jenkins{빌드번호}]
+{제품명}_v{버전}[_{버전코드}]_{빌드타입}[_DEVBUILD][_DIAG]_{커밋}[_Jenkins{빌드번호}]
 ```
 
 QA 리포트에 적힌 이름만으로 어느 커밋 · 어느 Jenkins 빌드인지 찾을 수 있게 합니다.
