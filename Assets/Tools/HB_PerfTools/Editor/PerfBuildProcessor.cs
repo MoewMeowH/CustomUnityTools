@@ -60,7 +60,7 @@ namespace HB.Perf.Editor
             if (decision.WarnLive)
             {
                 Debug.LogWarning($"[HBPerf] {PerfDefines.CoreDefine} is ON in a {PerfDefines.ReleaseDefine} build: the performance recorder is compiled into this build. " +
-                                 $"Remove {PerfDefines.CoreDefine} for release (HB_Build: leave it out of the LIVE DefineContainer entry). " +
+                                 $"Remove {PerfDefines.CoreDefine} for release (HB_Build 1.2.0+: it is on only when the profile's Live Tool list includes it (or the LIVE DefineContainer entry has it)). " +
                                  "Remote commands are turned off in this build.");
             }
 

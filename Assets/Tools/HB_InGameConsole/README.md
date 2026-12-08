@@ -128,7 +128,11 @@ HLog와 인게임 콘솔은 Scripting Define Symbol **`USE_HLOG`가 있을 때�
 Scripting Define Symbol은 플랫폼 단위라 Development/Release를 구분하지 않습니다.
 
 - 대신 **릴리즈 빌드(Development 빌드가 아님 또는 `LIVE` 심볼)에 `USE_HLOG`가 켜져 있으면 빌드 시작 때 경고**합니다 (빌드는 막지 않음).
-- HB_Build를 쓰면 DefineContainer의 LIVE 항목에서 `USE_HLOG`를 빼면 LIVE 빌드에서 꺼집니다.
+- HB_Build 1.2.0 이상(UPM)이면 통합 어셈블리(`HB.InGameConsole.BuildIntegration.Editor`)가 `USE_HLOG`를 HB_Build의 **툴 심볼 표**에 선언합니다 (ToolId `com.hb.ingameconsole`, DEV · QA 기본 켬).
+  - 표가 등록돼 있으면 DEV · QA 빌드의 `USE_HLOG`는 표가 정합니다. 툴바 버튼은 에디터 · Player Settings용입니다.
+  - LIVE 빌드에는 프로필의 Live Tool 목록에 넣었을 때만 들어갑니다 (산출물 이름 `_DIAG`, 빌드 경고).
+  - 업그레이드는 HB_Build를 먼저 올리세요. 이 패키지는 HB_Build에 의존하지 않습니다 (없거나 옛 판이면 연동만 꺼짐).
+- 표 미등록 · HB_Build 1.2.0 미만 · HB_Build가 Assets 안이면 DefineContainer의 LIVE 항목에서 `USE_HLOG`를 빼면 LIVE 빌드에서 꺼집니다.
 - 검사는 다른 빌드 단계가 심볼을 바꾼 뒤에 돌도록 늦게(`callbackOrder` 10000) 실행합니다.
 - 플랫폼 심볼과 활성 Build Profile의 심볼을 함께 봅니다. Dedicated Server 빌드는 Server 심볼을 봅니다.
 

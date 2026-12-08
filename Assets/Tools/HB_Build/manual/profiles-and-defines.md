@@ -4,7 +4,7 @@
 
 Windows 64bit, Android (APK/AAB), iOS 빌드를 지원합니다.
 
-- 산출물 이름은 `{제품명}_v{버전}[_{버전코드}]_{빌드타입}[_DEVBUILD]_{커밋}[_Jenkins{빌드번호}]`입니다 ([산출물 이름](build-behavior.md#산출물-이름)).
+- 산출물 이름은 `{제품명}_v{버전}[_{버전코드}]_{빌드타입}[_DEVBUILD][_DIAG]_{커밋}[_Jenkins{빌드번호}]`입니다 ([산출물 이름](build-behavior.md#산출물-이름)).
   - Windows: `<이름>/<이름>.exe`
   - Android: `<이름>.apk` · `<이름>.aab`
   - iOS: `<이름>/` Xcode 프로젝트 폴더
@@ -37,6 +37,7 @@ Windows 64bit, Android (APK/AAB), iOS 빌드를 지원합니다.
 | `XcodeSettingsAsset` | iOS 전용 선택 설정 에셋 ([iOS Xcode 설정](ios.md#ios-xcode-설정)). 규칙은 위와 같음 |
 | `CustomEntries` | 커스텀 스텝에 넘길 Key-Value (`BuildContext.CustomData`). 창에는 없고 Inspector에서 편집합니다 |
 | `DisabledStepIds` | 이 프로필에서 끌 스텝 ID. Build Manager 창의 체크박스로 편집 |
+| `LiveToolIds` | LIVE 전용. 이번 LIVE 빌드에 넣을 툴 ([툴 심볼 표](#툴-심볼-표)의 ToolId). 넣으면 산출물 이름에 `_DIAG`. LIVE가 아니면 쓰이지 않습니다 |
 
 - 출력 경로는 프로필 필드가 아닙니다. 항상 `BuildOutput/<Target>`입니다 ([출력 경로](build-behavior.md#출력-경로)).
 - 선택 설정 에셋 슬롯이 깨진 참조(Missing, 에셋 삭제)면 빌드가 실패합니다. 다시 넣거나 비우세요.
@@ -58,7 +59,53 @@ Windows 64bit, Android (APK/AAB), iOS 빌드를 지원합니다.
 심볼은 `PlayerSettings.SetScriptingDefineSymbols`로 빌드 타깃 그룹에 씁니다 (빌드 뒤 복원).
 실패 조건은 [전처리기 심볼](build-behavior.md#전처리기-심볼)에 있습니다.
 
-HB_Cheat(`com.hb.cheat`)가 있으면 치트 창에서 치트를 켜고 끌 때 DEV · QA 항목의 `HB_CHEAT`를 같이 넣고 뺍니다 (끄면 LIVE에서도 뺍니다. 이미 있는 항목만).
+툴(HB_Cheat · HB_PerfTools · HB_InGameConsole)의 심볼은 아래 [툴 심볼 표](#툴-심볼-표)로 관리합니다. 표를 등록하지 않으면 지금처럼 DefineContainer · Player Settings가 정합니다.
+
+## 툴 심볼 표
+
+툴마다 DEV · QA × PC · MOBILE에서 빌드 심볼을 켤지 정하는 표입니다. 툴이 늘어도 DefineContainer 항목마다 툴 심볼을 넣고 뺄 필요가 없습니다.
+
+- 툴이 자기 심볼을 HB_Build에 선언합니다 (`IToolDefineProvider`). HB_Build 1.2.0 이상이 UPM 패키지로 설치돼 있을 때만 툴의 연동 어셈블리가 컴파일됩니다 (`versionDefines`).
+  - HB_Cheat 2.1.0 · HB_PerfTools 1.3.0 · HB_InGameConsole 1.6.0부터 선언합니다.
+- Build Manager 창 맨 위 '툴 심볼'에서 표를 만들거나(`표 만들기…`) 기존 표를 등록합니다. 프로필이 없어도 됩니다.
+  - 표 에셋은 `Assets/` 안 아무 곳에 둘 수 있습니다. `Resources` 폴더 안은 안 됩니다 (플레이어에 들어감).
+  - 등록은 `EditorBuildSettings` config object(`com.hb.custombuild.tool-defines`)라 `ProjectSettings/EditorBuildSettings.asset`에 남습니다. 프로젝트를 저장해야 파일에 써지므로 등록 · 해제 때 프로젝트 저장(Save Project)도 같이 합니다 — 확인 창에서 묻습니다.
+- 표 칸은 편집하면 바로 표 파일에 저장합니다 (Undo 가능, 되돌린 값도 저장).
+- 툴 행이 없으면 선언의 기본값(세 툴 모두 켬)으로 계산합니다. 툴을 설치하면 에디터가 행과 소유 심볼을 표에 적습니다.
+- 툴 패키지를 지워도 행은 남고, 그 툴의 옛 심볼은 계속 빌드에서 뺍니다 ('설치 안 됨' · `행 지우기`).
+
+| 툴 | ToolId | 심볼 | LIVE |
+|---|---|---|---|
+| HB_Cheat | `com.hb.cheat` | `HB_CHEAT` (+ `HB_CHEAT_HAS_CONSOLE`) | 금지 |
+| HB_PerfTools | `com.hb.perftools` | `HB_PERF` (+ `HB_PERF_HAS_HLOG`) | 예외 허용 |
+| HB_InGameConsole | `com.hb.ingameconsole` | `USE_HLOG` | 예외 허용 |
+
+빌드할 때 (심볼 설정 스텝):
+
+- 바탕 심볼(DefineContainer 항목, 없으면 지금 Player Settings)에서 툴 심볼을 모두 빼고, 표에서 켠 툴 심볼을 넣습니다.
+  - DefineContainer에 툴 심볼이 남아 있으면 빼고 경고합니다. Player Settings 바탕이면 경고 없이 뺍니다 (툴 창의 `Turn On`은 에디터용).
+- LIVE는 표에 칸이 없습니다. 프로필의 'LIVE 진단 툴'(`LiveToolIds`)에 넣은 '예외 허용' 툴만 켭니다 → [LIVE 진단 빌드](build-behavior.md#live-진단-빌드).
+
+| 조건 | 결과 |
+|---|---|
+| 등록된 표 에셋이 없음 (지워짐) · `Assets/` 밖 · `Resources` 안 | 모든 빌드 실패 |
+| DefineContainer LIVE 항목에 금지 툴 심볼 (`HB_CHEAT` 등) | LIVE 실패 (표 등록과 무관) |
+| 표 미등록인데 LIVE 진단 툴이 있음 · 목록에 설치 안 된 · 금지 툴 | 실패 |
+| 표 적용 빌드의 선언 오류 · 표 행 오류 (같은 툴 행 여럿 등) | 실패 |
+| 표 적용 빌드에서 Unity Build Profile · `extraScriptingDefines` · 뒤 스텝이 표에서 끈 툴 심볼을 켬 | 실패 (표에서 켜세요) |
+| 사전 스텝이 빌드 타입 · LIVE 진단 툴 목록을 바꿈 | 실패 |
+| 표 등록 + DEV · QA 프로필이 심볼 설정 스텝을 끔 | 경고만 (표 적용 안 됨, 창에 표시) |
+| 표 미등록 | 지금까지와 같음 (위 LIVE 금지 심볼 검사만 추가) |
+
+- `HB_IGC_INCLUDE` 환경 변수(콘솔 설정 사본만 넣음)는 심볼이 아니라 검사하지 않습니다.
+
+### 업그레이드
+
+- HB_Build 1.2.0을 먼저 올리고 툴을 올립니다. 툴만 먼저 올리면 연동이 꺼진 채 컴파일됩니다 (오류 없음, 툴 창에 안내).
+- **깨지는 변경**: HB_Build 1.2.0 + HB_Cheat 2.1.0이면 DefineContainer LIVE 항목에 `HB_CHEAT` · `HB_CHEAT_HAS_CONSOLE`이 있을 때 표 등록과 무관하게 LIVE 빌드가 실패합니다. 항목에서 지우세요.
+- HB_Cheat 2.1.0은 치트 창에서 켜고 끌 때 DefineContainer 항목을 더 이상 고치지 않습니다. 빌드 심볼은 툴 심볼 표(또는 표 미등록이면 DefineContainer 직접 편집)로 정합니다.
+- 연동 조건은 HB_Build가 UPM 패키지(git URL · `file:`)로 설치돼 있는지입니다 (`versionDefines`가 `com.hb.custombuild` 패키지 판을 봅니다). HB_Build를 Assets 안에 두면 연동되지 않습니다.
+- 표를 등록하면 DEV · QA 칸의 `HB_CHEAT`가 기본으로 켜집니다. Development Build가 아닌 DEV · QA 빌드는 HB_Cheat 릴리즈 가드(`Treat Non Development As Release`, 기본 켬)에 걸려 실패하니, 그런 칸은 표에서 끄거나 HB_Cheat 설정을 바꾸세요.
 
 ## 환경별 씬 제외 (`SceneDefine`)
 

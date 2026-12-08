@@ -131,7 +131,7 @@ namespace InGameConsoleSystem.Editor
 
     /// <summary>
     /// 릴리즈 빌드(Development 빌드가 아님 또는 LIVE 심볼)에 USE_HLOG가 켜져 있으면 경고한다 (빌드는 막지 않는다).
-    /// 빌드 도구와 무관하게 돈다. HB_Build를 쓰면 LIVE DefineContainer 항목에서 USE_HLOG를 빼면 꺼진다.
+    /// 빌드 도구와 무관하게 돈다. HB_Build 1.2.0+는 프로필의 Live Tool 목록에 있을 때만(또는 LIVE DefineContainer 항목에 있을 때) 켠다.
     /// </summary>
     internal sealed class HLogReleaseBuildCheck : IPreprocessBuildWithReport
     {
@@ -148,7 +148,7 @@ namespace InGameConsoleSystem.Editor
             if (IsReleaseWithHLog(development, all, out string reason))
             {
                 Debug.LogWarning($"[HLog] Release build ({reason}) with {LogChannelGeneratorSettings.ConditionalSymbol} ON: HLog logging and Watch are compiled into this build. " +
-                                 $"Remove {LogChannelGeneratorSettings.ConditionalSymbol} for release (HB_Build: leave it out of the LIVE DefineContainer entry).");
+                                 $"Remove {LogChannelGeneratorSettings.ConditionalSymbol} for release (HB_Build 1.2.0+: it is on only when the profile's Live Tool list includes it (or the LIVE DefineContainer entry has it)).");
             }
         }
 

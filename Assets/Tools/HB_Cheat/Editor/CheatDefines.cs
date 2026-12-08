@@ -84,8 +84,6 @@ namespace HB.Cheat.Editor
 
             PlayerSettings.SetScriptingDefineSymbols(target, defines.OrderBy(d => d, StringComparer.Ordinal).ToArray());
             Debug.Log($"[HB_Cheat] {target.TargetName}: cheats {(enabled ? "ON" : "OFF")} ({CoreDefine})");
-
-            CheatBuildDefineSync.SyncPlatformOf(target);
         }
 
         // 1.0.x API. 1.1.0에서 프로젝트 심볼을 HB_CHEAT 하나로 합쳐 의미가 없어졌다 (이 API를 쓰던 프로젝트 에디터 코드가 바로 깨지지 않도록 한 버전 남김)

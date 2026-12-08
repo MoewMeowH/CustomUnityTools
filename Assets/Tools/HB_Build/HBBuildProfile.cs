@@ -110,6 +110,10 @@ namespace HB.CustomBuild.Editor
         [Tooltip("이 프로필로 빌드할 때 제외할 스텝 ID (IPreBuildStep/IPostBuildStep.StepId). Build Manager 창의 체크박스로 편집")]
         [SerializeField] public List<string> DisabledStepIds = new List<string>();
 
+        [Header("=== LIVE 진단 툴 ===")]
+        [Tooltip("LIVE 전용: 이번 LIVE 빌드에 넣을 툴 (툴 심볼 표의 ToolId, 경고와 함께 허용되는 툴만). 넣으면 산출물 이름에 _DIAG가 붙는다")]
+        [SerializeField] public List<string> LiveToolIds = new List<string>();
+
         /// <summary>
         /// 프로필에 저장된 설정을 바탕으로 파이프라인 실행용 BuildContext 객체를 생성합니다.
         /// </summary>
@@ -153,6 +157,15 @@ namespace HB.CustomBuild.Editor
                 {
                     if (!string.IsNullOrWhiteSpace(stepId))
                         context.DisabledStepIds.Add(stepId);
+                }
+            }
+
+            if (LiveToolIds != null)
+            {
+                foreach (var toolId in LiveToolIds)
+                {
+                    if (!string.IsNullOrWhiteSpace(toolId))
+                        context.LiveToolIds.Add(toolId.Trim());
                 }
             }
 

@@ -48,7 +48,7 @@ UPM 패키지는 읽기 전용입니다. 그래서 **치트 정의, 설정, 생�
 2. **Settings** 탭의 **Cheat Define**에서 플랫폼별 `Turn On`을 누릅니다.
    - 줄은 Standalone · Android · iOS입니다. 현재 활성 플랫폼이 그 밖이면(WebGL · Dedicated Server 등) 그 플랫폼 줄도 보입니다.
    - 심볼은 `HB_CHEAT` 하나입니다. 패키지와 프로젝트 치트 코드가 같은 심볼을 씁니다.
-   - HB_Build가 있으면 DefineContainer에도 반영합니다 ([HB_Build DefineContainer 연동](manual/editor.md#hb_build-definecontainer-연동)).
+   - HB_Build 1.2.0 이상(UPM)이면 빌드 심볼은 Build Manager의 툴 심볼 표가 정합니다 ([HB_Build 툴 심볼 표 연동](manual/editor.md#hb_build-툴-심볼-표-연동)). 업그레이드는 HB_Build를 먼저 올리세요.
    - 1.0.x에서 올리면 옛 프로젝트 심볼(`DEV_CHEAT` 등)을 한 번 지웁니다 ([1.0.x에서 올리기](manual/editor.md#10x에서-올리기)).
 3. 설정 에셋이 없으면 기본값으로 동작합니다.
    `Create Settings Asset`을 누르면 `Assets/Editor/HBCheat/HBCheatSettings.asset`을 만듭니다 (Editor 폴더라 빌드에 들어가지 않음).

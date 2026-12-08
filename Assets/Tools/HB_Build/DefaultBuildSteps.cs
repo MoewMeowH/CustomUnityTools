@@ -85,6 +85,51 @@ namespace HB.CustomBuild.Editor
 
         public virtual void OnPreBuild(BuildContext context)
         {
+            var tool = context.ToolDefines;
+            if (tool == null || !tool.Apply)
+            {
+                ApplyDefineContainer(context);
+                return;
+            }
+
+            var container = ProjectDefine.FromContext(context);
+            var namedTarget = NamedBuildTarget.FromBuildTargetGroup(context.TargetGroup);
+            string[] defines = container != null ? container.GetDefineArray(context.BuildType, context.Target) : null;
+
+            // LIVE의 DefineContainer · 항목 필수는 표를 쓸 때도 같다 (아래 ApplyDefineContainer와 같은 오류)
+            if (context.BuildType == EBuildType.LIVE && container == null)
+                throw BuildHelper.ThrowError("LIVE build requires a DefineContainer (ProjectDefine) asset in the build profile. Without it, the scripting define symbols committed in ProjectSettings are used as-is.");
+            if (context.BuildType == EBuildType.LIVE && defines == null)
+                throw BuildHelper.ThrowError($"LIVE build requires a define entry for {context.BuildType}/{context.Target} in DefineContainer '{container.name}'. Add the entry (an empty list clears all symbols).");
+
+            // 툴 심볼은 표가 정하고, 나머지 심볼은 DefineContainer 항목(없으면 지금 PlayerSettings)을 바탕으로 쓴다
+            bool fromContainer = defines != null;
+            string[] baseSymbols = defines;
+            if (!fromContainer)
+            {
+                if (container != null)
+                    context.AddWarning($"[Defines] No define entry for {context.BuildType}/{context.Target} in DefineContainer '{container.name}'. Using existing PlayerSettings symbols as the base (LIVE builds fail on this).");
+                PlayerSettings.GetScriptingDefineSymbols(namedTarget, out baseSymbols);
+            }
+
+            var result = ToolDefineResolver.Resolve(tool.CreateInput(context, baseSymbols, fromContainer));
+            if (result.Errors.Count > 0)
+                throw BuildHelper.ThrowError("[ToolDefines]\n  " + string.Join("\n  ", result.Errors));
+            foreach (string warning in result.Warnings)
+                context.AddWarning(warning);
+
+            string[] finalSymbols = result.FinalSymbols;
+            PlayerSettings.SetScriptingDefineSymbols(namedTarget, finalSymbols);
+            tool.RecordApplied(result);
+            BuildHelper.Log(finalSymbols.Length > 0
+                ? $"[Defines] Applied {finalSymbols.Length} define(s): {string.Join(";", finalSymbols)}"
+                : "[Defines] No scripting define symbols.");
+            BuildHelper.Log("[Defines] Tool symbols (tool define table): " + (result.EnabledTools.Count > 0 ? string.Join(", ", result.EnabledTools) : "(none)"));
+        }
+
+        /// <summary> 툴 심볼 표를 쓰지 않는 빌드: DefineContainer 항목을 그대로 적용한다 </summary>
+        private static void ApplyDefineContainer(BuildContext context)
+        {
             var container = ProjectDefine.FromContext(context);
 
             // LIVE에서 심볼 설정이 없으면 커밋된 ProjectSettings의 개발용 심볼(USE_HLOG 등)이 그대로 들어가므로 실패시킨다

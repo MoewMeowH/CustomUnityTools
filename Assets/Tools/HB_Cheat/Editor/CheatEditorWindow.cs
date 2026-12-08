@@ -1,7 +1,5 @@
-using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.Build;
 using UnityEngine;
 
 namespace HB.Cheat.Editor
@@ -29,7 +27,16 @@ namespace HB.Cheat.Editor
             window.Show();
         }
 
-        private void OnEnable() => RefreshConstrainedAsmdefs();
+        // 툴 심볼 표 등록 여부 (OnEnable · OnFocus · OnProjectChange에서만 다시 묻는다)
+        private bool m_ToolTableRegistered;
+
+        private void OnEnable()
+        {
+            RefreshConstrainedAsmdefs();
+            m_ToolTableRegistered = CheatBuildToolDefinesLink.QueryTableRegistered();
+        }
+
+        private void OnFocus() => m_ToolTableRegistered = CheatBuildToolDefinesLink.QueryTableRegistered();
 
         private void OnLostFocus() => SaveSettingsAsset();
 
@@ -45,7 +52,7 @@ namespace HB.Cheat.Editor
         private void OnProjectChange()
         {
             RefreshConstrainedAsmdefs();
-            m_ContainerStatus = null;
+            m_ToolTableRegistered = CheatBuildToolDefinesLink.QueryTableRegistered();
             Repaint();
         }
 
@@ -141,7 +148,6 @@ namespace HB.Cheat.Editor
                     if (GUILayout.Button(enabled ? "Turn Off" : "Turn On", GUILayout.Width(90)))
                     {
                         CheatDefines.SetEnabled(target, !enabled);
-                        m_ContainerStatus = null;
                         // 상태가 바뀌어 이번 이벤트에서 그릴 컨트롤 수가 Layout 때와 달라질 수 있다
                         GUIUtility.ExitGUI();
                     }
@@ -161,73 +167,8 @@ namespace HB.Cheat.Editor
                 EditorGUILayout.HelpBox($"InGameConsole이 UPM 패키지가 아닌 Assets 폴더에 있어 {CheatDefines.ConsoleDefine}를 심볼과 함께 관리합니다.", MessageType.None);
             }
 
-            DrawBuildDefineContainerSection();
-        }
-
-        // HB_Build DefineContainer 상태 캐시. null이면 다시 읽는다 (매 프레임 에셋을 찾지 않도록)
-        private List<CheatBuildDefineSync.EntryStatus> m_ContainerStatus;
-
-        private void OnFocus() => m_ContainerStatus = null;
-
-        /// <summary>HB_Build가 있으면 DefineContainer 항목별 치트 심볼 상태와 맞추기 단추</summary>
-        private void DrawBuildDefineContainerSection()
-        {
-            if (!CheatBuildDefineSync.IsAvailable) return;
-
-            CheatBuildDefineSync.ReadPlayerSettingsState(out bool pcOn, out bool mobileOn);
-            m_ContainerStatus ??= CheatBuildDefineSync.Inspect(pcOn, mobileOn);
-
             EditorGUILayout.Space(4);
-            EditorGUILayout.LabelField("HB_Build DefineContainer", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox(
-                "토글하면 그 플랫폼 종류의 DefineContainer 항목에도 반영합니다: PC ← Standalone, MOBILE ← Android 또는 iOS.\n" +
-                "켜면 DEV · QA 항목에 넣고(LIVE 제외), 끄면 DEV · QA · LIVE에서 뺍니다. 있는 항목만 고칩니다.", MessageType.None);
-
-            if (mobileOn && CheatDefines.IsEnabled(NamedBuildTarget.Android) != CheatDefines.IsEnabled(NamedBuildTarget.iOS))
-            {
-                EditorGUILayout.HelpBox("Android · iOS 중 하나만 켜져 있습니다. DefineContainer의 MOBILE 항목은 둘이 같이 쓰므로 다른 쪽 DEV · QA 빌드에도 치트가 들어갑니다.", MessageType.Warning);
-            }
-
-            if (m_ContainerStatus.Count == 0)
-            {
-                EditorGUILayout.LabelField("DefineContainer 항목이 없습니다 (빌드가 Player Settings 심볼을 그대로 씁니다).", EditorStyles.miniLabel);
-                return;
-            }
-
-            foreach (var group in m_ContainerStatus.GroupBy(e => e.AssetPath))
-            {
-                EditorGUILayout.LabelField(group.Key, EditorStyles.miniBoldLabel);
-                foreach (var entry in group)
-                {
-                    using (new EditorGUILayout.HorizontalScope())
-                    {
-                        EditorGUILayout.LabelField($"  {entry.BuildType}/{entry.PlatformType}", GUILayout.Width(130));
-                        var color = GUI.color;
-                        bool warn = entry.IsOutOfSync || entry.IsLiveWithCheat;
-                        if (warn) GUI.color = new Color(1f, 0.6f, 0.3f);
-                        string state = entry.HasCheat ? "ON" : "OFF";
-                        if (entry.IsOutOfSync) state += entry.WantCheat == true ? " (맞춰야 함)" : " (꺼야 함)";
-                        else if (entry.IsLiveWithCheat) state += " (LIVE에 치트 심볼)";
-                        EditorGUILayout.LabelField(state, EditorStyles.boldLabel);
-                        GUI.color = color;
-                    }
-                }
-            }
-
-            using (new EditorGUI.DisabledScope(!m_ContainerStatus.Any(e => e.IsOutOfSync)))
-            {
-                if (GUILayout.Button("DefineContainer에 맞추기"))
-                {
-                    CheatBuildDefineSync.Sync(pcOn, mobileOn);
-                    m_ContainerStatus = null;
-                    GUIUtility.ExitGUI();
-                }
-            }
-
-            if (m_ContainerStatus.Any(e => e.IsLiveWithCheat))
-            {
-                EditorGUILayout.HelpBox("LIVE 항목에 치트 심볼이 있습니다. 치트를 켜 둔 동안에는 맞추기가 LIVE를 건드리지 않으니 DefineContainer에서 직접 빼세요 (릴리즈 빌드는 빌드 가드가 막지만, 판정은 릴리즈 규칙을 따릅니다).", MessageType.Warning);
-            }
+            CheatBuildToolDefinesLink.DrawNotice(m_ToolTableRegistered);
         }
 
         /// <summary>
@@ -250,7 +191,6 @@ namespace HB.Cheat.Editor
             if (GUILayout.Button($"{activeTarget.TargetName}에서 켜기"))
             {
                 CheatDefines.SetEnabled(activeTarget, true);
-                m_ContainerStatus = null;
                 GUIUtility.ExitGUI();
             }
         }

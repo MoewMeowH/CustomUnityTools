@@ -1,0 +1,33 @@
+{
+    "name": "HB.InGameConsole.BuildIntegration.Tests.Editor",
+    "rootNamespace": "InGameConsoleSystem.Tests",
+    "references": [
+        "HB.InGameConsole.Editor",
+        "HB.InGameConsole.BuildIntegration.Editor",
+        "HB.CustomBuild.Editor",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "HB_CUSTOM_BUILD_TOOL_DEFINES",
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.hb.custombuild",
+            "expression": "1.2.0",
+            "define": "HB_CUSTOM_BUILD_TOOL_DEFINES"
+        }
+    ],
+    "noEngineReferences": false
+}

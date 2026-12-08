@@ -71,6 +71,22 @@ namespace HB.CustomBuild.Editor
         private Vector2 m_CodePreviewScroll;
         private static GUIStyle s_CodePreviewStyle;
 
+        // 툴 심볼 표 캐시 (OnEnable · OnFocus · OnProjectChange · 편집 · Undo · [새로고침]에서만 다시 계산)
+        private bool m_ToolCacheValid;
+        private EToolDefineSettingsState m_ToolState;
+        private ToolDefineSettings m_ToolSettings;
+        private IReadOnlyList<ToolDefineEntry> m_ToolEntries = Array.Empty<ToolDefineEntry>();
+        private IReadOnlyList<string> m_ToolErrors = Array.Empty<string>();
+        private IReadOnlyList<string> m_ToolRowErrors = Array.Empty<string>();
+        private bool m_ToolNeedsSync;
+        private ToolDefineSettings m_ToolPickTable;
+        private bool m_ShowToolDefines = true;
+        private bool m_ScrollToToolDefines;
+        private float m_ToolDefinesY = -1f;
+
+        /// <summary> Perf 툴 ID (LIVE 진단 확인 창에서 원격 명령 안내용) </summary>
+        private const string PERF_TOOL_ID = "com.hb.perftools";
+
     #if UNITY_EDITOR
         [InitializeOnLoadMethod]
         private static void ResetStaticsOnDomainReload()
@@ -112,18 +128,42 @@ namespace HB.CustomBuild.Editor
                 SelectProfile(m_ProfileCache[0]);
 
             BuildStepRegistry.ReloadSteps();
-            Undo.undoRedoPerformed += Repaint;
+            m_ToolCacheValid = false;
+            Undo.undoRedoPerformed += OnUndoRedo;
         }
 
         private void OnDisable()
         {
-            Undo.undoRedoPerformed -= Repaint;
+            Undo.undoRedoPerformed -= OnUndoRedo;
+        }
+
+        private void OnFocus()
+        {
+            m_ToolCacheValid = false;
         }
 
         private void OnProjectChange()
         {
             RefreshProfileCache();
+            m_ToolCacheValid = false;
             Repaint();
+        }
+
+        private void OnUndoRedo()
+        {
+            // 되돌린 표 값의 저장은 ToolDefineSettingsStore가 한다 (창이 닫혀 있어도)
+            m_ToolCacheValid = false;
+            Repaint();
+        }
+
+        /// <summary> Build Manager를 열고 툴 심볼 절로 옮긴다 (툴 창의 [툴 심볼 표 열기]) </summary>
+        public static void OpenToolDefines()
+        {
+            ShowWindow();
+            var window = GetWindow<ProjectBuild>();
+            window.m_ShowToolDefines = true;
+            window.m_ScrollToToolDefines = true;
+            window.Repaint();
         }
 
         private void SelectProfile(HBBuildProfile profile)
@@ -154,12 +194,21 @@ namespace HB.CustomBuild.Editor
 
         private void OnGUI()
         {
+            if (m_ScrollToToolDefines && m_ToolDefinesY >= 0f)
+            {
+                m_ScrollPosition.y = m_ToolDefinesY;
+                m_ScrollToToolDefines = false;
+            }
             m_ScrollPosition = EditorGUILayout.BeginScrollView(m_ScrollPosition);
 
             DrawHeader();
             EditorGUILayout.Space(8);
 
             DrawProfileSection();
+            EditorGUILayout.Space(8);
+
+            // 툴 심볼 표는 프로젝트 전체 설정이라 프로필이 없어도 그린다
+            DrawToolDefinesSection();
             EditorGUILayout.Space(8);
 
             // 프로필 없이는 빌드 · 명령 생성을 하지 않는다 (모든 빌드는 프로필 에셋 하나로)
@@ -176,6 +225,9 @@ namespace HB.CustomBuild.Editor
             EditorGUILayout.Space(8);
 
             DrawOptionalAssetsSection();
+            EditorGUILayout.Space(8);
+
+            DrawLiveToolsSection();
             EditorGUILayout.Space(8);
 
             DrawPipelineStepsSequence();
@@ -411,6 +463,327 @@ namespace HB.CustomBuild.Editor
             }
         }
 
+        private void EnsureToolCache()
+        {
+            if (m_ToolCacheValid) return;
+            m_ToolCacheValid = true;
+            m_ToolState = ToolDefineSettingsStore.Load(out m_ToolSettings);
+            m_ToolEntries = ToolDefineRegistry.Tools;
+            m_ToolErrors = ToolDefineRegistry.Errors;
+            bool valid = m_ToolState == EToolDefineSettingsState.Valid;
+            m_ToolRowErrors = valid ? m_ToolSettings.ValidateRows() : Array.Empty<string>();
+            m_ToolNeedsSync = valid && m_ToolSettings.NeedsDeclarationSync(m_ToolEntries);
+        }
+
+        private void DrawToolDefinesSection()
+        {
+            EnsureToolCache();
+            EditorGUILayout.BeginVertical("box");
+            if (Event.current.type == EventType.Repaint)
+                m_ToolDefinesY = GUILayoutUtility.GetLastRect().y;
+
+            EditorGUILayout.BeginHorizontal();
+            m_ShowToolDefines = EditorGUILayout.Foldout(m_ShowToolDefines, $"툴 심볼 (Tool Symbols) — {DescribeToolState()}", true, EditorStyles.foldoutHeader);
+            // 그리는 도중에 상태를 바꾸면 이어지는 컨트롤 수가 Layout 때와 달라진다 → 다음 틱으로 미룬다
+            if (GUILayout.Button("새로고침", EditorStyles.miniButton, GUILayout.Width(60)))
+                EditorApplication.delayCall += ReloadToolDefines;
+            EditorGUILayout.EndHorizontal();
+
+            if (m_ShowToolDefines)
+            {
+                EditorGUILayout.Space(4);
+                DrawToolRegistration();
+
+                if (m_ToolErrors.Count > 0)
+                    EditorGUILayout.HelpBox("툴 선언 오류 (표가 적용되는 빌드 · LIVE 진단 빌드는 실패):\n" + string.Join("\n", m_ToolErrors), MessageType.Error);
+
+                if (m_ToolState == EToolDefineSettingsState.Valid)
+                    DrawToolTable();
+                else if (m_ToolEntries.Count > 0)
+                    EditorGUILayout.LabelField("  ↳ 설치된 툴: " + string.Join(", ", m_ToolEntries.Select(t => $"{t.DisplayName} ({t.Symbol})")), EditorStyles.wordWrappedMiniLabel);
+                else
+                    EditorGUILayout.LabelField("  ↳ 심볼을 선언한 툴이 없습니다.", EditorStyles.miniLabel);
+            }
+            EditorGUILayout.EndVertical();
+        }
+
+        private void ReloadToolDefines()
+        {
+            if (this == null) return;
+            ToolDefineRegistry.Reload();
+            m_ToolCacheValid = false;
+            Repaint();
+        }
+
+        private string DescribeToolState() => m_ToolState switch
+        {
+            EToolDefineSettingsState.Valid => "표 사용 중",
+            EToolDefineSettingsState.Missing => "표 에셋 없음 (빌드 실패)",
+            EToolDefineSettingsState.InvalidLocation => "표 위치 오류 (빌드 실패)",
+            _ => "표 미등록",
+        };
+
+        private void DrawToolRegistration()
+        {
+            switch (m_ToolState)
+            {
+                case EToolDefineSettingsState.Unregistered:
+                    EditorGUILayout.HelpBox("툴 심볼 표가 등록되지 않았습니다. 툴 빌드 심볼은 DefineContainer · Player Settings가 정합니다 (지금까지와 같음).\n" +
+                                            "표를 등록하면 DEV · QA 빌드의 툴 심볼을 아래 표가 정하고, LIVE는 프로필의 'LIVE 진단 툴'로만 켭니다.", MessageType.Info);
+                    DrawPickAndRegister("기존 표 등록");
+                    if (GUILayout.Button("표 만들기… (Assets 안, Resources 폴더 밖)"))
+                        EditorApplication.delayCall += CreateToolTable;
+                    break;
+                case EToolDefineSettingsState.Missing:
+                    EditorGUILayout.HelpBox($"표가 등록돼 있지만({ToolDefineSettingsStore.ConfigKey}) 에셋이 없습니다 (지워졌거나 못 읽음). 이대로는 모든 빌드가 실패합니다. 표를 다시 지정하거나 등록을 해제하세요.", MessageType.Error);
+                    DrawPickAndRegister("다시 지정");
+                    if (GUILayout.Button("등록 해제"))
+                        EditorApplication.delayCall += UnregisterToolTable;
+                    break;
+                case EToolDefineSettingsState.InvalidLocation:
+                    EditorGUILayout.HelpBox($"표 '{AssetDatabase.GetAssetPath(m_ToolSettings)}'가 Assets/ 밖이거나 Resources 폴더 안에 있습니다 (Resources는 플레이어에 들어감). 이대로는 모든 빌드가 실패합니다. 옮긴 뒤 [새로고침]하거나 등록을 해제하세요.", MessageType.Error);
+                    if (GUILayout.Button("등록 해제"))
+                        EditorApplication.delayCall += UnregisterToolTable;
+                    break;
+                default:
+                    EditorGUILayout.BeginHorizontal();
+                    using (new EditorGUI.DisabledScope(true))
+                        EditorGUILayout.ObjectField("등록된 표", m_ToolSettings, typeof(ToolDefineSettings), false);
+                    if (GUILayout.Button("등록 해제", GUILayout.Width(70)))
+                        EditorApplication.delayCall += UnregisterToolTable;
+                    EditorGUILayout.EndHorizontal();
+                    break;
+            }
+        }
+
+        private void DrawPickAndRegister(string buttonLabel)
+        {
+            EditorGUILayout.BeginHorizontal();
+            m_ToolPickTable = (ToolDefineSettings)EditorGUILayout.ObjectField("표 에셋", m_ToolPickTable, typeof(ToolDefineSettings), false);
+            using (new EditorGUI.DisabledScope(m_ToolPickTable == null))
+            {
+                if (GUILayout.Button(buttonLabel, GUILayout.Width(90)))
+                {
+                    var table = m_ToolPickTable;
+                    EditorApplication.delayCall += () => RegisterToolTable(table);
+                }
+            }
+            EditorGUILayout.EndHorizontal();
+        }
+
+        private const string SAVE_PROJECT_NOTE = "\n\n등록은 프로젝트를 저장해야 ProjectSettings/EditorBuildSettings.asset에 써지므로 프로젝트 저장(Save Project)도 같이 합니다 — 저장 안 한 다른 에셋도 저장됩니다.";
+
+        private bool ConfirmRegister(string path) => EditorUtility.DisplayDialog("툴 심볼 표 등록",
+            $"툴 심볼 표를 등록합니다: {path}\n\n등록하면 DEV · QA 빌드의 툴 심볼은 이 표가 정하고(DefineContainer · Player Settings의 툴 심볼은 빌드에서 빠짐), LIVE는 프로필의 'LIVE 진단 툴'로만 켭니다." + SAVE_PROJECT_NOTE,
+            "등록", "취소");
+
+        private void RegisterToolTable(ToolDefineSettings table)
+        {
+            if (this == null || table == null) return;
+            if (!ConfirmRegister(AssetDatabase.GetAssetPath(table))) return;
+            try
+            {
+                ToolDefineSettingsStore.Register(table);
+                AssetDatabase.SaveAssets();
+                m_ToolPickTable = null;
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex);
+                EditorUtility.DisplayDialog("툴 심볼 표 등록 실패", ex.Message, "확인");
+            }
+            m_ToolCacheValid = false;
+            Repaint();
+        }
+
+        private void CreateToolTable()
+        {
+            if (this == null) return;
+            string path = EditorUtility.SaveFilePanelInProject("툴 심볼 표 만들기", "ToolDefineSettings", "asset",
+                "툴 심볼 표를 저장할 곳 (Assets 안, Resources 폴더 밖)", "Assets");
+            if (string.IsNullOrEmpty(path)) return;
+            if (!ToolDefineSettingsStore.IsAllowedPath(path, out string error))
+            {
+                EditorUtility.DisplayDialog("툴 심볼 표 만들기", error, "확인");
+                return;
+            }
+            if (!ConfirmRegister(path)) return;
+            try
+            {
+                var table = ToolDefineSettingsStore.CreateAndRegister(path);
+                AssetDatabase.SaveAssets();
+                EditorGUIUtility.PingObject(table);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex);
+                EditorUtility.DisplayDialog("툴 심볼 표 만들기 실패", ex.Message, "확인");
+            }
+            m_ToolCacheValid = false;
+            Repaint();
+        }
+
+        private void UnregisterToolTable()
+        {
+            if (this == null) return;
+            RefreshProfileCache();
+            var liveProfiles = m_ProfileCache
+                .Where(p => p != null && p.BuildType == EBuildType.LIVE && p.LiveToolIds != null && p.LiveToolIds.Any(id => !string.IsNullOrWhiteSpace(id)))
+                .Select(p => p.name).ToList();
+            string liveNote = liveProfiles.Count > 0
+                ? $"\n\n'LIVE 진단 툴'이 있는 LIVE 프로필은 등록 해제 뒤 빌드가 실패합니다: {string.Join(", ", liveProfiles)}"
+                : string.Empty;
+            if (!EditorUtility.DisplayDialog("툴 심볼 표 등록 해제",
+                    "툴 심볼 표 등록을 해제합니다 (표 파일은 지우지 않음). 툴 빌드 심볼은 다시 DefineContainer · Player Settings가 정합니다." + liveNote +
+                    "\n\n등록 해제도 프로젝트를 저장해야 써지므로 프로젝트 저장(Save Project)도 같이 합니다 — 저장 안 한 다른 에셋도 저장됩니다.",
+                    "등록 해제", "취소"))
+                return;
+            ToolDefineSettingsStore.Unregister();
+            AssetDatabase.SaveAssets();
+            m_ToolCacheValid = false;
+            Repaint();
+        }
+
+        private void DrawToolTable()
+        {
+            var settings = m_ToolSettings;
+            if (m_ToolRowErrors.Count > 0)
+            {
+                EditorGUILayout.HelpBox("표 행 오류 (표가 적용되는 빌드는 실패):\n" + string.Join("\n", m_ToolRowErrors), MessageType.Error);
+                if (GUILayout.Button("중복 행 정리 (첫 행만 남김)"))
+                    EditTable(settings, "Clean Tool Define Rows", s => s.RemoveInvalidRows());
+            }
+            if (m_ToolNeedsSync)
+            {
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.HelpBox("설치된 툴의 선언 정보(행 · 소유 심볼)가 표와 다릅니다. 표 파일을 고칠 수 없으면 자동으로 갱신되지 않습니다.", MessageType.Warning);
+                if (GUILayout.Button("선언 정보 갱신", GUILayout.Width(100), GUILayout.Height(38)))
+                    EditTable(settings, "Sync Tool Declarations", s => s.SyncDeclarations(m_ToolEntries));
+                EditorGUILayout.EndHorizontal();
+            }
+
+            const float cell = 72f;
+            EditorGUILayout.BeginHorizontal();
+            GUILayout.Label("툴", EditorStyles.miniBoldLabel);
+            foreach (string head in new[] { "DEV PC", "DEV MOBILE", "QA PC", "QA MOBILE", "LIVE" })
+                GUILayout.Label(head, EditorStyles.miniBoldLabel, GUILayout.Width(cell));
+            EditorGUILayout.EndHorizontal();
+
+            foreach (var t in m_ToolEntries)
+            {
+                var row = settings.FindRow(t.ToolId);
+                bool def = t.DefaultOnInDevQa;
+                EditorGUILayout.BeginHorizontal();
+                GUILayout.Label(new GUIContent($"{t.DisplayName}  [{t.Symbol}]", t.ToolId));
+                DrawToolCell(settings, t, row?.DevPc ?? def, (r, v) => r.DevPc = v, cell);
+                DrawToolCell(settings, t, row?.DevMobile ?? def, (r, v) => r.DevMobile = v, cell);
+                DrawToolCell(settings, t, row?.QaPc ?? def, (r, v) => r.QaPc = v, cell);
+                DrawToolCell(settings, t, row?.QaMobile ?? def, (r, v) => r.QaMobile = v, cell);
+                GUILayout.Label(new GUIContent(t.LivePolicy == EToolLivePolicy.Forbidden ? "금지" : "예외 허용",
+                    t.LivePolicy == EToolLivePolicy.Forbidden ? "LIVE에 넣을 수 없음" : "LIVE 프로필의 'LIVE 진단 툴'에서 켤 수 있음 (_DIAG)"), EditorStyles.miniLabel, GUILayout.Width(cell));
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.LabelField("    ↳ 빌드에서 빼는 심볼: " + string.Join(", ", ManagedSymbolsOf(t.OwnedSymbols, row)), EditorStyles.miniLabel);
+            }
+
+            // 설치 안 된 툴의 행: 저장된 심볼을 계속 빌드에서 뺀다
+            string removeId = null;
+            foreach (var row in settings.Rows)
+            {
+                if (row == null || string.IsNullOrWhiteSpace(row.ToolId) || m_ToolEntries.Any(t => t.ToolId == row.ToolId)) continue;
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.LabelField($"{(string.IsNullOrEmpty(row.LastDisplayName) ? row.ToolId : row.LastDisplayName)} — 설치 안 됨. 빌드에서 빼는 심볼: {string.Join(", ", row.LastOwnedSymbols ?? new List<string>())}", EditorStyles.wordWrappedMiniLabel);
+                if (GUILayout.Button(new GUIContent("행 지우기", "지우면 이 심볼을 빌드에서 더 이상 빼지 않습니다 (프로젝트가 같은 이름을 자기 심볼로 쓰는 경우)"), EditorStyles.miniButton, GUILayout.Width(65)))
+                    removeId = row.ToolId;
+                EditorGUILayout.EndHorizontal();
+            }
+            if (removeId != null)
+                EditTable(settings, "Remove Tool Define Row", s => s.RemoveRow(removeId));
+        }
+
+        private static IEnumerable<string> ManagedSymbolsOf(IEnumerable<string> owned, ToolDefineSettings.Row row) =>
+            owned.Concat(row?.LastOwnedSymbols ?? Enumerable.Empty<string>()).Distinct(StringComparer.Ordinal);
+
+        private void DrawToolCell(ToolDefineSettings settings, ToolDefineEntry tool, bool value, Action<ToolDefineSettings.Row, bool> set, float width)
+        {
+            bool next = EditorGUILayout.Toggle(value, GUILayout.Width(width));
+            if (next == value) return;
+            EditTable(settings, "Edit Tool Define Table", s =>
+            {
+                s.SyncDeclarations(m_ToolEntries);
+                set(s.FindRow(tool.ToolId), next);
+                return true;
+            });
+        }
+
+        /// <summary> 표 편집: Undo 기록 → 고침 → 표 파일만 바로 저장 (다른 에셋은 저장하지 않음) </summary>
+        private void EditTable(ToolDefineSettings settings, string undoName, Func<ToolDefineSettings, bool> edit)
+        {
+            Undo.RecordObject(settings, undoName);
+            if (edit(settings))
+                EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssetIfDirty(settings);
+            m_ToolCacheValid = false;
+        }
+
+        private void DrawLiveToolsSection()
+        {
+            var prop = Prop(nameof(HBBuildProfile.LiveToolIds));
+            var ids = ReadStrings(prop);
+            EditorGUILayout.BeginVertical("box");
+            GUILayout.Label("LIVE 진단 툴 (Live Tool 목록)", EditorStyles.boldLabel);
+
+            if (m_SelectedProfile.BuildType != EBuildType.LIVE)
+            {
+                if (ids.Count > 0)
+                {
+                    EditorGUILayout.HelpBox($"LIVE 프로필이 아니라 쓰이지 않습니다: {string.Join(", ", ids)}", MessageType.Info);
+                    if (GUILayout.Button("비우기", EditorStyles.miniButton, GUILayout.Width(60)))
+                        WriteStrings(prop, new List<string>());
+                }
+                else
+                {
+                    EditorGUILayout.LabelField("  ↳ LIVE 프로필에서만 씁니다.", EditorStyles.miniLabel);
+                }
+                EditorGUILayout.EndVertical();
+                ApplyProfileEdits();
+                return;
+            }
+
+            EnsureToolCache();
+            EditorGUILayout.HelpBox("체크한 툴은 이 LIVE 빌드에 들어갑니다. 산출물 이름에 _DIAG가 붙고 빌드 경고가 남습니다 (Jenkins UNSTABLE). 스토어에 올리지 마세요.", MessageType.None);
+            if (ids.Count > 0 && m_ToolState != EToolDefineSettingsState.Valid)
+                EditorGUILayout.HelpBox("툴 심볼 표가 등록되지 않아 이 프로필은 빌드가 실패합니다. 위 '툴 심볼'에서 표를 등록하거나 목록을 비우세요.", MessageType.Error);
+
+            var next = new List<string>(ids);
+            var allowed = m_ToolEntries.Where(t => t.LivePolicy == EToolLivePolicy.AllowWithWarning).ToList();
+            foreach (var t in allowed)
+            {
+                bool on = ids.Contains(t.ToolId);
+                bool toggled = EditorGUILayout.ToggleLeft($"{t.DisplayName}  [{t.Symbol}]", on);
+                if (toggled && !on) next.Add(t.ToolId);
+                else if (!toggled && on) next.RemoveAll(x => x == t.ToolId);
+            }
+            if (allowed.Count == 0)
+                EditorGUILayout.LabelField("  ↳ LIVE에 넣을 수 있는 툴이 없습니다.", EditorStyles.miniLabel);
+
+            // 저장된 값 중 쓸 수 없는 ID는 체크 칸으로 숨기지 않고 오류 줄로 보인다
+            foreach (string id in ids.Where(id => allowed.All(t => t.ToolId != id)).Distinct().ToList())
+            {
+                var tool = m_ToolEntries.FirstOrDefault(t => t.ToolId == id);
+                string reason = tool == null ? "설치 안 됨 · 알 수 없는 ID" : "LIVE 금지 툴";
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.HelpBox($"'{id}': {reason} — 이대로는 빌드가 실패합니다.", MessageType.Error);
+                if (GUILayout.Button("제거", GUILayout.Width(45), GUILayout.Height(38)))
+                    next.RemoveAll(x => x == id);
+                EditorGUILayout.EndHorizontal();
+            }
+
+            if (!next.SequenceEqual(ids))
+                WriteStrings(prop, next);
+            EditorGUILayout.EndVertical();
+            ApplyProfileEdits();
+        }
+
         /// <summary>
         /// 파이프라인 미리보기용 컨텍스트 (프로필 값 그대로). 프로필이 빌드할 수 없는 상태(예약 키 등)면 이유를 돌려주고 플랫폼 · 옵션만 채운다.
         /// </summary>
@@ -441,6 +814,11 @@ namespace HB.CustomBuild.Editor
             var previewContext = CreatePreviewContext(out string previewError);
             if (previewError != null)
                 EditorGUILayout.HelpBox(previewError, MessageType.Error);
+
+            EnsureToolCache();
+            if (m_ToolState != EToolDefineSettingsState.Unregistered && m_SelectedProfile.BuildType != EBuildType.LIVE
+                && m_SelectedProfile.DisabledStepIds.Contains(PreBuildStep_ConfigDefines.FIXED_STEP_ID))
+                EditorGUILayout.HelpBox("이 프로필은 심볼 스텝을 꺼서 툴 심볼 표가 적용되지 않습니다 (Player Settings 심볼 그대로, 빌드 경고).", MessageType.Warning);
 
             EditorGUILayout.BeginHorizontal();
             m_ShowPipelineSteps = EditorGUILayout.Foldout(m_ShowPipelineSteps, $"빌드 파이프라인 실행 순서 ({Platform} 타겟 조건부 적용)", true, EditorStyles.foldoutHeader);
@@ -1236,15 +1614,30 @@ namespace HB.CustomBuild.Editor
             return list;
         }
 
-        /// <summary> LIVE + Development는 라이브 환경 확인용으로 허용하되, 실수로 켠 것이 아닌지 한 번 묻는다 </summary>
-        private static bool ConfirmLiveDevBuild(BuildContext context)
+        /// <summary>
+        /// LIVE + Development · LIVE + 진단 툴은 라이브 환경 확인용으로 허용하되, 실수로 켠 것이 아닌지 한 번 묻는다 (둘 다면 한 창에)
+        /// </summary>
+        private static bool ConfirmLiveBuild(BuildContext context)
         {
-            return !context.IsLiveDevBuild || EditorUtility.DisplayDialog(
-                "LIVE + Development Build",
-                "LIVE 빌드인데 Development Build가 켜져 있습니다" + (context.IsDeepProfile ? " (Deep Profiling 포함)" : string.Empty) + ".\n\n" +
-                "라이브 환경 프로파일링 · 로그 확인용이 아니라면 끄고 빌드하세요. 산출물 이름에 _DEVBUILD가 붙습니다.",
-                "그대로 빌드", "취소");
+            if (!context.IsLiveDevBuild && !context.IsLiveToolBuild) return true;
+
+            var message = new StringBuilder();
+            if (context.IsLiveDevBuild)
+                message.Append("LIVE 빌드인데 Development Build가 켜져 있습니다" + (context.IsDeepProfile ? " (Deep Profiling 포함)" : string.Empty) + ".\n" +
+                               "라이브 환경 프로파일링 · 로그 확인용이 아니라면 끄고 빌드하세요. 산출물 이름에 _DEVBUILD가 붙습니다.");
+            if (context.IsLiveToolBuild)
+            {
+                if (message.Length > 0) message.Append("\n\n");
+                message.Append($"LIVE 빌드에 진단 툴({ToolDefineBuildValidation.DescribeLiveTools(context)})이 들어갑니다. 산출물 이름에 _DIAG가 붙습니다. 스토어에 올리지 마세요.");
+                if (context.LiveToolIds.Contains(PERF_TOOL_ID))
+                    message.Append("\nPerf 원격 명령은 빌드 심볼에 LIVE가 있을 때만 꺼집니다 (DefineContainer LIVE 항목 확인).");
+            }
+            return EditorUtility.DisplayDialog(context.IsLiveToolBuild ? "LIVE 진단 빌드" : "LIVE + Development Build", message.ToString(), "그대로 빌드", "취소");
         }
+
+        /// <summary> 확인 창 내용이 같은지 (git 정리 뒤 프로필이 바뀌어 새로 물어야 하는지) </summary>
+        private static string LiveConfirmKey(BuildContext context) =>
+            $"{context.IsLiveDevBuild}|{context.IsDeepProfile}|{context.IsLiveToolBuild}|{string.Join(",", context.LiveToolIds.OrderBy(x => x, StringComparer.Ordinal))}";
 
         private void ExecuteLocalBuild()
         {
@@ -1259,7 +1652,7 @@ namespace HB.CustomBuild.Editor
             {
                 var context = m_SelectedProfile.ToBuildContext();
 
-                if (!ConfirmLiveDevBuild(context))
+                if (!ConfirmLiveBuild(context))
                     return;
 
                 // 창의 편집은 프로필에 바로 들어가 있다. 빌드한 값과 디스크의 프로필(Jenkins가 읽는 값)이 같도록 빌드 전에 저장한다
@@ -1276,7 +1669,7 @@ namespace HB.CustomBuild.Editor
                             "정리하려면 경고 아래의 확인 체크박스를 켜고, 정리하지 않으려면 정리 옵션을 끄세요.", "확인");
                         return;
                     }
-                    bool wasLiveDev = context.IsLiveDevBuild;
+                    string confirmedKey = LiveConfirmKey(context);
                     var referenced = GetReferencedSettingAssets();
                     if (!CleanWorkingFolderBeforeBuild())
                         return;
@@ -1296,10 +1689,10 @@ namespace HB.CustomBuild.Editor
                             $"참조하던 설정 에셋이 커밋되지 않은 파일이라 정리로 지워졌습니다: {string.Join(", ", removed)}\n에셋을 커밋하거나 다시 지정한 뒤 빌드하세요.", "확인");
                         return;
                     }
-                    // 정리로 프로필 · 설정 에셋이 디스크에서 바뀌었을 수 있으므로 다시 만들고, 새로 LIVE + Development가 됐으면 다시 묻는다
+                    // 정리로 프로필 · 설정 에셋이 디스크에서 바뀌었을 수 있으므로 다시 만들고, LIVE 확인 내용이 바뀌었으면 다시 묻는다
                     m_ProfileSO = null;
                     context = m_SelectedProfile.ToBuildContext();
-                    if (!wasLiveDev && !ConfirmLiveDevBuild(context))
+                    if (LiveConfirmKey(context) != confirmedKey && !ConfirmLiveBuild(context))
                         return;
                 }
 

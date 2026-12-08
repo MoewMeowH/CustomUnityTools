@@ -215,9 +215,12 @@ namespace InGameConsoleSystem.Editor
         private bool isSymbolDefined;
         private bool isSymbolPartial;
         private GUIContent symbolContent;
+        // 툴 심볼 표 등록 여부 (심볼 상태와 같이 OnEnable · OnFocus · OnProjectChange 뒤에만 다시 묻는다)
+        private bool isToolTableRegistered;
 
         private void RefreshSymbolState(string symbol)
         {
+            isToolTableRegistered = HLogBuildToolDefinesLink.QueryTableRegistered();
             CountSymbolTargets(symbol, out int definedCount, out int targetCount);
             bool inProfile = IsSymbolInActiveBuildProfile(symbol);
             isSymbolDefined = targetCount > 0 && definedCount == targetCount;
@@ -232,6 +235,8 @@ namespace InGameConsoleSystem.Editor
                 label += "*";
                 tooltip += "\n* 활성 Build Profile의 Scripting Defines에도 있습니다. 이 버튼은 그 값을 바꾸지 않으므로, 끄려면 Build Profile에서도 빼세요.";
             }
+            if (HLogBuildToolDefinesLink.IsLinked && isToolTableRegistered)
+                tooltip += "\nHB_Build 빌드의 심볼은 Build Manager의 툴 심볼 표가 정합니다 (이 버튼은 에디터 · Player Settings용).";
             symbolContent = new GUIContent(label, tooltip);
         }
 
@@ -240,6 +245,8 @@ namespace InGameConsoleSystem.Editor
             // 다른 곳(Player Settings · Build Profile)에서 바꾼 심볼을 반영
             isSymbolStateDirty = true;
         }
+
+        private void OnProjectChange() => isSymbolStateDirty = true;
 
         #endregion
 
@@ -439,6 +446,7 @@ namespace InGameConsoleSystem.Editor
             EditorGUILayout.HelpBox(
                 $"{LogChannelGeneratorSettings.ConditionalSymbol} 심볼이 꺼져 있어 HLog 수집 · Watch가 동작하지 않습니다 (에디터 포함). " +
                 "툴바의 심볼 버튼으로 켜세요.", MessageType.Warning);
+            HLogBuildToolDefinesLink.DrawNotice(isToolTableRegistered);
 #endif
             DrawSubToolbar();
 

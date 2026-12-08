@@ -66,7 +66,15 @@ UPM 패키지는 읽기 전용입니다. 설정 에셋은 프로젝트 `Assets/E
 
 ### HB_Build를 쓸 때
 
-HB_Build는 빌드 때 DefineContainer 항목으로 심볼을 정합니다. 설정 창의 `Turn On`은 플랫폼 심볼만 바꾸므로 HB_Build 빌드에는 반영되지 않습니다.
+설정 창의 `Turn On`은 플랫폼 심볼(Player Settings)만 바꿉니다. HB_Build 빌드의 심볼은 아래가 정합니다.
+
+**HB_Build 1.2.0 이상(UPM)**: 통합 어셈블리(`HB.Perf.BuildIntegration.Editor`)가 `HB_PERF`를 HB_Build의 **툴 심볼 표**에 선언합니다 (ToolId `com.hb.perftools`, DEV · QA 기본 켬).
+- 표가 등록돼 있으면 DEV · QA 빌드의 `HB_PERF`는 표가 정합니다. 설정 창의 `툴 심볼 표 열기`로 엽니다.
+- LIVE 빌드에는 프로필의 Live Tool 목록에 넣었을 때만 들어갑니다. 산출물 이름에 `_DIAG`가 붙고 빌드가 경고로 끝납니다 (Jenkins UNSTABLE). 원격 명령은 LIVE 심볼이 있으면 꺼집니다.
+- 콘솔이 `Assets` 안에 있으면 `HB_PERF_HAS_HLOG`도 같이 넣습니다.
+- 업그레이드는 HB_Build를 먼저 올리세요. 이 패키지는 HB_Build에 의존하지 않습니다 (없거나 옛 판이면 연동만 꺼짐).
+
+**표 미등록 · HB_Build 1.2.0 미만 · HB_Build가 Assets 안**: DefineContainer 항목으로 정합니다.
 - 녹화할 DEV · QA 항목에 `HB_PERF`를 넣고, LIVE 항목에서는 뺍니다.
 - 콘솔(HB_InGameConsole)이 `Assets` 안에 있으면 `HB_PERF_HAS_HLOG`도 같은 항목에 넣어야 HLog 연동이 들어갑니다.
 
