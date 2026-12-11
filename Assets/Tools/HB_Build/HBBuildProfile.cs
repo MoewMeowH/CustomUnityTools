@@ -114,6 +114,17 @@ namespace HB.CustomBuild.Editor
         [Tooltip("LIVE 전용: 이번 LIVE 빌드에 넣을 툴 (툴 심볼 표의 ToolId, 경고와 함께 허용되는 툴만). 넣으면 산출물 이름에 _DIAG가 붙는다")]
         [SerializeField] public List<string> LiveToolIds = new List<string>();
 
+        [Serializable]
+        public struct BuildFlagValue
+        {
+            public string Name;
+            public bool Value;
+        }
+
+        [Header("=== 빌드 플래그 ===")]
+        [Tooltip("빌드 플래그 기본값 (빌드 플래그 정의의 이름). 목록에 없는 플래그는 false. CLI -buildFlags · Jenkins FLAG_<이름>이 덮어쓴다. Build Manager 창의 체크박스로 편집")]
+        [SerializeField] public List<BuildFlagValue> FlagValues = new List<BuildFlagValue>();
+
         /// <summary>
         /// 프로필에 저장된 설정을 바탕으로 파이프라인 실행용 BuildContext 객체를 생성합니다.
         /// </summary>
@@ -168,6 +179,9 @@ namespace HB.CustomBuild.Editor
                         context.LiveToolIds.Add(toolId.Trim());
                 }
             }
+
+            if (FlagValues != null)
+                context.ProfileFlagValues.AddRange(FlagValues);
 
             // 깨진 참조(Missing)도 넘겨서 스텝이 실패시키게 한다 (== null로 거르면 조용히 빠짐)
             if (!ReferenceEquals(SceneDefineAsset, null))

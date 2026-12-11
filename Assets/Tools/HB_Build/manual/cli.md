@@ -1,7 +1,7 @@
 # CLI 빌드
 
 배치 빌드는 `-executeMethod HB.CustomBuild.Editor.ProjectBuild.JenkinsBuild`로 부릅니다.
-**빌드 프로필(`-buildProfile`)이 필수**이고, 프로필 값 중 버전 · 버전 코드 · Development만 인자로 덮어쓸 수 있습니다.
+**빌드 프로필(`-buildProfile`)이 필수**이고, 프로필 값 중 버전 · 버전 코드 · Development · 빌드 플래그만 인자로 덮어쓸 수 있습니다.
 
 ```bash
 Unity.exe -batchmode -quit -projectPath "<ProjectPath>" \
@@ -21,6 +21,10 @@ Unity.exe -batchmode -quit -projectPath "<ProjectPath>" \
 | `-buildVersion` | 문자열 | 넣으면 프로필의 버전을 덮어씀 |
 | `-versionCode` | 문자열 | 넣으면 프로필의 버전 코드를 덮어씀 ([버전 코드](#버전-코드)) |
 | `-devBuild` | `true` · `false` | 넣으면 프로필의 Development Build를 덮어씀. `false`면 Deep Profiling도 꺼짐 |
+| `-buildFlags` | `이름=true,이름=false` | 넣은 [빌드 플래그](profiles-and-defines.md#빌드-플래그)만 프로필 값을 덮어씀 |
+
+- `-buildFlags`: 정의에 없는 이름 · `true`/`false`가 아닌 값 · 같은 이름 두 번 · 플래그 정의가 등록되지 않았으면 실패합니다. 이름은 대소문자를 가리지 않습니다.
+  - 덮어쓴 플래그는 `[CLI Override] Flag BuiltInTable: false -> true`처럼 찍힙니다. LIVE에서 프로필 값과 다르게 바꾸면 경고가 남습니다 (Jenkins UNSTABLE).
 
 - `-buildProfile`: 경로가 틀리면 다른 프로필로 대체하지 않고 실패하며, 있는 프로필 목록을 로그에 찍습니다.
 - 덮어쓴 값은 로그에 `[CLI Override] Version: 1.0.0 -> 1.2.0`처럼 찍힙니다.

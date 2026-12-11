@@ -87,11 +87,18 @@ namespace HB.CustomBuild.Editor
         {
             var tool = context.ToolDefines;
             if (tool == null || !tool.Apply)
-            {
                 ApplyDefineContainer(context);
-                return;
-            }
+            else
+                ApplyToolTable(context, tool);
 
+            // 빌드 플래그 심볼은 어느 경로든 마지막에 맞춘다 (DefineContainer · 툴 표 결과 위에)
+            var flagContainer = ProjectDefine.FromContext(context);
+            BuildFlagBuildValidation.ApplySymbols(context, flagContainer != null ? flagContainer.GetDefineArray(context.BuildType, context.Target) : null);
+        }
+
+        /// <summary> 툴 심볼 표를 쓰는 빌드: DefineContainer 항목(없으면 지금 PlayerSettings)을 바탕으로 툴 심볼만 표대로 </summary>
+        private static void ApplyToolTable(BuildContext context, ToolDefineBuildState tool)
+        {
             var container = ProjectDefine.FromContext(context);
             var namedTarget = NamedBuildTarget.FromBuildTargetGroup(context.TargetGroup);
             string[] defines = container != null ? container.GetDefineArray(context.BuildType, context.Target) : null;

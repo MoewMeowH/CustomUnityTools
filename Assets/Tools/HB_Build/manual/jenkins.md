@@ -38,6 +38,7 @@
 
 - `BUILD_VERSION` · `VERSION_CODE`: 영문 · 숫자 · `.` · `_` · `-`만 (`-`로 시작 불가)
 - 프로필 경로: 글자 · 숫자 · 공백 · `.` · `_` · `/` · `-`로 된 `.asset` 경로만
+- `FLAG_<이름>`: `(profile)` · `true` · `false`만 (상위 job이 문자열로 넘긴 다른 값은 실패)
 
 ## 파라미터
 
@@ -50,6 +51,9 @@ Jenkins 빌드도 프로필 하나로 합니다. 기본은 고른 프로필의 �
 | `BUILD_TARGET` | `(profile)` · `StandaloneWindows64` · `Android` · `iOS` | `(profile)`이면 생성 시 기록된 프로필 플랫폼 |
 | `DEV_BUILD` | `(profile)` · `true` · `false` | `(profile)`이 아니면 `-devBuild`로 덮어씀 |
 | `BUILD_VERSION` · `VERSION_CODE` | 문자열 | 비어 있지 않으면 `-buildVersion` · `-versionCode`로 덮어씀 |
+| `FLAG_<이름>` | `(profile)` · `true` · `false` | [빌드 플래그](profiles-and-defines.md#빌드-플래그)마다 하나. `(profile)`이 아닌 것만 모아 `-buildFlags "이름=값,…"`로 덮어씀 |
+
+- `FLAG_<이름>`은 생성할 때 등록된 빌드 플래그 정의로 만듭니다. 플래그를 더하거나 이름을 바꾸면 Jenkinsfile을 다시 생성하세요.
 
 - 빌드 타입 · AAB · ZIP 등 나머지는 파라미터로 바꿀 수 없습니다. 다른 값이 필요하면 프로필을 따로 만드세요 ([CLI 빌드](cli.md#인자)).
 - 생성 시점의 "프로필 경로 → 플랫폼" 표로 `-buildTarget`을 넘깁니다.

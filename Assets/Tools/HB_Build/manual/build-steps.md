@@ -63,6 +63,48 @@ HB_TestFrameworkHelper를 함께 설치하면 `HB.TestFrameworkHelper.Editor.Pre
 - 컨텍스트 값을 바꾼 뒤에는 `RebuildPlayerOptions()`를 불러야 실제 빌드 옵션에 반영됩니다.
 - `AddWarning(message)`: 빌드를 막지 않는 경고를 로그와 경고 파일에 남깁니다.
 - 빌드를 멈추려면 예외를 던지세요. `BuildHelper.ThrowError(msg)`가 예외 객체를 돌려주므로 `throw`합니다.
+- `GetFlag(name)` · `Flags`: [빌드 플래그](profiles-and-defines.md#빌드-플래그) 값 (CLI · Jenkins 덮어쓰기 반영). `GetFlag`는 정의에 없는 이름이면 예외입니다.
+  - `IsActive`는 Build Manager 창 미리보기에서도 불리고, 그때 값은 프로필 값입니다. 여기서는 `Flags.TryGetValue`를 쓰세요 (예외가 나면 창은 그 스텝 줄에 오류를 보입니다).
+- `RegisterRestore(name, action)`: 스텝이 바꾼 설정을 되돌리는 동작을 등록합니다 (아래).
+
+### 설정을 바꾸고 되돌리기
+
+사후 스텝은 빌드가 성공했을 때만 돌기 때문에, 사후 스텝으로 되돌리면 빌드가 실패한 경우 바뀐 설정이 남습니다. 바꿀 때 `RegisterRestore`로 되돌리기를 같이 등록하세요.
+
+```csharp
+using HB.CustomBuild.Editor;
+using UnityEditor;
+
+public class PreBuildStep_BuiltInTable : IPreBuildStep
+{
+    public string StepId => "MyGame.PreBuildStep_BuiltInTable";
+    public int ExecutionOrder => 25;
+    public string StepName => "BuiltInTable 설정";
+
+    // IsActive는 Build Manager 창 미리보기에서도 불린다: 정의가 없을 때 예외 대신 false가 되게 TryGetValue
+    public bool IsActive(BuildContext context) => context.Flags.TryGetValue("BuiltInTable", out bool on) && on;
+
+    public void OnPreBuild(BuildContext context)
+    {
+        var settings = AssetDatabase.LoadAssetAtPath<MyTableSettings>("Assets/Settings/MyTableSettings.asset");
+        bool before = settings.UseBuiltIn;
+        context.RegisterRestore("MyTableSettings.UseBuiltIn", () =>
+        {
+            settings.UseBuiltIn = before;
+            EditorUtility.SetDirty(settings);
+            AssetDatabase.SaveAssetIfDirty(settings);
+        });
+        settings.UseBuiltIn = true;
+        EditorUtility.SetDirty(settings);
+        AssetDatabase.SaveAssetIfDirty(settings);
+    }
+}
+```
+
+- 등록한 되돌리기는 빌드가 성공하든 실패하든 빌드 끝에, 등록의 역순으로 실행합니다 (HB_Build의 설정 복원보다 먼저).
+- 하나가 실패해도 나머지는 실행합니다. 실패가 있으면 성공한 빌드는 실패로, 이미 실패한 빌드는 경고로 남습니다.
+- 바꾸기 전에 등록하세요. 바꾸는 도중 예외가 나도 되돌리기가 돕니다.
+- 빌드가 끝난 뒤(복원 뒤)에는 등록할 수 없습니다 (예외).
 
 ### 스텝 사이 데이터
 
