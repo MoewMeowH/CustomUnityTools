@@ -67,6 +67,8 @@ namespace HB.CustomBuild.Editor
                 ValidateDisabledSteps(context);
                 ValidateLiveDefines(context);
                 ToolDefineBuildValidation.ValidateStart(context);
+                // 툴 심볼과 겹치는 플래그 심볼을 보려고 툴 검사 뒤에 한다
+                BuildFlagBuildValidation.ValidateStart(context);
                 // 검사를 통과한 뒤에 남긴다 (검사에서 바로 실패한 빌드에 진단 빌드 경고 · 경고 파일 줄이 남지 않게)
                 if (context.IsLiveToolBuild)
                     WarnLiveToolBuild(context, "started");
@@ -85,6 +87,7 @@ namespace HB.CustomBuild.Editor
 
                 // 사전 스텝이 툴 심볼 · 빌드 타입 · LIVE 예외를 표와 다르게 바꾸지 않았는지 (Unity Build Profile · extraScriptingDefines 포함)
                 ToolDefineBuildValidation.ValidateBeforeBuildPlayer(context);
+                BuildFlagBuildValidation.ValidateBeforeBuildPlayer(context);
 
                 // Windows는 같은 이름의 빌드 폴더가 있으면 덮어쓰지 않고 "이름 (2)" 폴더로 분리한다 (이전 빌드 잔여 파일 섞임 방지)
                 if (context.Target is BuildTarget.StandaloneWindows or BuildTarget.StandaloneWindows64)
@@ -131,7 +134,18 @@ namespace HB.CustomBuild.Editor
             {
                 try
                 {
-                    snapshot.Restore();
+                    // 스텝이 등록한 되돌리기를 먼저 (그 스텝이 바꾼 PlayerSettings 값도 아래 스냅샷 복원이 마지막에 맞춘다)
+                    string registeredErrors = context.RunRegisteredRestores();
+                    try
+                    {
+                        snapshot.Restore();
+                    }
+                    catch (Exception snapshotEx) when (registeredErrors != null)
+                    {
+                        throw new InvalidOperationException(registeredErrors + "\n" + snapshotEx.Message, snapshotEx);
+                    }
+                    if (registeredErrors != null)
+                        throw new InvalidOperationException(registeredErrors);
                 }
                 catch (Exception restoreEx)
                 {
@@ -253,7 +267,7 @@ namespace HB.CustomBuild.Editor
         }
 
         /// <summary>
-        /// 프로필 값을 덮어쓰는 인자는 -buildVersion · -versionCode · -devBuild 셋뿐이다 (없앤 인자는 BuildHelper.ValidateArgs가 실패시킴).
+        /// 프로필 값을 덮어쓰는 인자는 -buildVersion · -versionCode · -devBuild · -buildFlags뿐이다 (없앤 인자는 BuildHelper.ValidateArgs가 실패시킴).
         /// </summary>
         internal static void ApplyCommandLineOverrides(BuildContext context)
         {
@@ -277,6 +291,15 @@ namespace HB.CustomBuild.Editor
             {
                 Log($"[CLI Override] DevBuild: {context.IsDevBuild} -> {dev}");
                 context.IsDevBuild = dev;
+            }
+
+            // 플래그 이름 확인 · 덮어쓰기 로그는 빌드 시작 검사(BuildFlagBuildValidation)가 정의와 맞춰 본다. 값이 비면 넘기지 않은 것과 같다
+            var flags = GetArg(BUILD_FLAGS);
+            if (!string.IsNullOrEmpty(flags))
+            {
+                if (!BuildFlagResolver.TryParseCli(flags, out var parsed, out string flagError))
+                    throw ThrowError($"Invalid -{BUILD_FLAGS} '{flags}': {flagError} (expected Name=true,Other=false)");
+                context.FlagOverrides = parsed;
             }
 
             // 딥 프로파일은 개발 빌드에서만 유효하다 (-devBuild false만 넘겨도 스텝이 딥 프로파일을 켜지 않도록)

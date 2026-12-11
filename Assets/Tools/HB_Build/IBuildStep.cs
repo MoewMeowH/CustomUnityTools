@@ -58,6 +58,72 @@ namespace HB.CustomBuild.Editor
         /// <summary> 툴 심볼 표 상태 (빌드 시작 검사가 채운다. 외부 스텝이 바꾸지 못하게 internal) </summary>
         internal ToolDefineBuildState ToolDefines { get; set; }
 
+        /// <summary> 프로필의 빌드 플래그 값 (ToBuildContext가 채운다) </summary>
+        internal List<HBBuildProfile.BuildFlagValue> ProfileFlagValues { get; } = new List<HBBuildProfile.BuildFlagValue>();
+        /// <summary> CLI -buildFlags 덮어쓰기 (없으면 null) </summary>
+        internal Dictionary<string, bool> FlagOverrides { get; set; }
+        /// <summary> 빌드 플래그 상태 (빌드 시작 검사가 채운다) </summary>
+        internal BuildFlagBuildState BuildFlags { get; set; }
+        private Dictionary<string, bool> m_PreviewFlags;
+
+        /// <summary>
+        /// 이번 빌드의 플래그 값 (정의 이름 → 값, 대소문자 무시). 빌드 시작 검사 뒤에는 CLI 덮어쓰기까지 반영한 값이고,
+        /// 그 전(창 미리보기의 IsActive 등)에는 프로필 값이다. 스텝이 바꿀 수 없다 (심볼과 어긋나지 않게)
+        /// </summary>
+        public IReadOnlyDictionary<string, bool> Flags
+        {
+            get
+            {
+                if (BuildFlags != null) return BuildFlags.Values;
+                return m_PreviewFlags ??= BuildFlagBuildValidation.PreviewValues(ProfileFlagValues);
+            }
+        }
+
+        /// <summary> 플래그 값. 정의에 없는 이름이면 예외 (오타가 조용히 false가 되지 않게) </summary>
+        public bool GetFlag(string name)
+        {
+            if (name != null && Flags.TryGetValue(name.Trim(), out bool value))
+                return value;
+            throw new KeyNotFoundException($"Build flag '{name}' is not defined in the build flag settings (defined: {string.Join(", ", Flags.Keys)}).");
+        }
+
+        private readonly List<(string Name, Action Restore)> m_Restores = new List<(string, Action)>();
+        private bool m_RestoresDone;
+
+        /// <summary>
+        /// 스텝이 바꾼 설정을 되돌리는 동작을 등록한다. 빌드가 성공하든 실패하든 빌드 끝에(PlayerSettings 복원 전) 등록의 역순으로 실행한다.
+        /// 되돌리기가 실패하면 성공한 빌드는 실패로, 이미 실패한 빌드는 경고로 남는다.
+        /// </summary>
+        public void RegisterRestore(string name, Action restore)
+        {
+            if (restore == null) throw new ArgumentNullException(nameof(restore));
+            if (m_RestoresDone) throw new InvalidOperationException($"RegisterRestore('{name}') was called after the build finished restoring settings.");
+            m_Restores.Add((string.IsNullOrWhiteSpace(name) ? "(unnamed)" : name, restore));
+        }
+
+        /// <summary> 등록한 되돌리기를 역순으로 모두 실행한다 (하나가 실패해도 나머지 실행). 실패가 있으면 메시지, 없으면 null </summary>
+        internal string RunRegisteredRestores()
+        {
+            m_RestoresDone = true;
+            var errors = new List<string>();
+            for (int i = m_Restores.Count - 1; i >= 0; i--)
+            {
+                var (name, restore) = m_Restores[i];
+                try
+                {
+                    restore();
+                    BuildHelper.Log($"[Pipeline] Restored: {name}");
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogException(ex);
+                    errors.Add($"{name}: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+            m_Restores.Clear();
+            return errors.Count > 0 ? $"Failed to run {errors.Count} registered restore(s):\n  {string.Join("\n  ", errors)}" : null;
+        }
+
         /// <summary>
         /// 빌드를 막지는 않지만 사람이 확인해야 할 경고. 빌드가 끝나면 BuildOutput/HB_BUILD_WARNINGS.txt로 남는다 (Jenkins는 UNSTABLE 처리)
         /// </summary>

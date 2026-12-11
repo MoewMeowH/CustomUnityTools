@@ -39,10 +39,12 @@ namespace HB.CustomBuild.Editor
     public static class BuildHelper
     {
         public const string BUILD_PROFILE = "buildProfile";
-        // 프로필 값을 덮어쓸 수 있는 인자는 이 셋뿐이다 (나머지 빌드 설정은 프로필에 커밋되어야 추적된다)
+        // 프로필 값을 덮어쓸 수 있는 인자는 이 넷뿐이다 (나머지 빌드 설정은 프로필에 커밋되어야 추적된다)
         public const string BUILD_VERSION = "buildVersion";
         public const string VERSION_CODE = "versionCode";
         public const string DEV_BUILD = "devBuild";
+        /// <summary> 빌드 플래그 덮어쓰기 "Name=true,Other=false" (플래그는 빌드 플래그 정의에 있어야 한다) </summary>
+        public const string BUILD_FLAGS = "buildFlags";
 
         /// <summary> 예전에 받던 빌드 인자. 넘기면 조용히 무시하지 않고 실패시킨다 (값이 바뀐 줄 알지 않게) </summary>
         internal static readonly string[] REMOVED_ARGS =
@@ -93,7 +95,7 @@ namespace HB.CustomBuild.Editor
             var removed = REMOVED_ARGS.Where(HasArg).Select(a => "-" + a).ToList();
             if (removed.Count > 0)
                 throw ThrowError($"{string.Join(", ", removed)} is no longer supported. Set it in the build profile " +
-                                 $"(only -{BUILD_VERSION}, -{VERSION_CODE}, -{DEV_BUILD} can override the profile).");
+                                 $"(only -{BUILD_VERSION}, -{VERSION_CODE}, -{DEV_BUILD}, -{BUILD_FLAGS} can override the profile).");
             TryGetBoolArg(DEV_BUILD, out _);
         }
 

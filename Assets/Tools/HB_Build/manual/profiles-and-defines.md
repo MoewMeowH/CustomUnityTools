@@ -15,7 +15,7 @@ Windows 64bit, Android (APK/AAB), iOS 빌드를 지원합니다.
 
 빌드 설정 한 벌을 `ScriptableObject` 에셋으로 저장합니다. **모든 빌드는 프로필 하나로 합니다** (프로필 없는 빌드는 없음).
 
-- 로컬 빌드와 Jenkins(`-buildProfile`)가 같은 에셋을 씁니다. Jenkins · CLI는 버전 · 버전 코드 · Development만 덮어쓸 수 있습니다 ([CLI 빌드](cli.md#인자)).
+- 로컬 빌드와 Jenkins(`-buildProfile`)가 같은 에셋을 씁니다. Jenkins · CLI는 버전 · 버전 코드 · Development · 빌드 플래그만 덮어쓸 수 있습니다 ([CLI 빌드](cli.md#인자)).
 - Build Manager 창은 고른 프로필을 직접 편집합니다 (Undo 가능). `프로필 저장`이나 빌드 때 디스크에 씁니다.
 - 창의 `+ 새 프로필`은 `Assets/Editor/HBBuild/Profiles/`에 현재 활성 플랫폼 · DEV로 만듭니다.
   - 이때 선택 설정 에셋 슬롯을 한 번 채웁니다: 기본 위치(`Assets/Editor/HBBuild/…`)에 있으면 그것, 없으면 프로젝트에 하나뿐일 때 그것.
@@ -37,6 +37,7 @@ Windows 64bit, Android (APK/AAB), iOS 빌드를 지원합니다.
 | `XcodeSettingsAsset` | iOS 전용 선택 설정 에셋 ([iOS Xcode 설정](ios.md#ios-xcode-설정)). 규칙은 위와 같음 |
 | `CustomEntries` | 커스텀 스텝에 넘길 Key-Value (`BuildContext.CustomData`). 창에는 없고 Inspector에서 편집합니다 |
 | `DisabledStepIds` | 이 프로필에서 끌 스텝 ID. Build Manager 창의 체크박스로 편집 |
+| `FlagValues` | [빌드 플래그](#빌드-플래그) 값 (이름 · 값). 목록에 없는 플래그는 false. Build Manager 창의 체크박스로 편집 |
 | `LiveToolIds` | LIVE 전용. 이번 LIVE 빌드에 넣을 툴 ([툴 심볼 표](#툴-심볼-표)의 ToolId). 넣으면 산출물 이름에 `_DIAG`. LIVE가 아니면 쓰이지 않습니다 |
 
 - 출력 경로는 프로필 필드가 아닙니다. 항상 `BuildOutput/<Target>`입니다 ([출력 경로](build-behavior.md#출력-경로)).
@@ -106,6 +107,37 @@ Windows 64bit, Android (APK/AAB), iOS 빌드를 지원합니다.
 - HB_Cheat 2.1.0은 치트 창에서 켜고 끌 때 DefineContainer 항목을 더 이상 고치지 않습니다. 빌드 심볼은 툴 심볼 표(또는 표 미등록이면 DefineContainer 직접 편집)로 정합니다.
 - 연동 조건은 HB_Build가 UPM 패키지(git URL · `file:`)로 설치돼 있는지입니다 (`versionDefines`가 `com.hb.custombuild` 패키지 판을 봅니다). HB_Build를 Assets 안에 두면 연동되지 않습니다.
 - 표를 등록하면 DEV · QA 칸의 `HB_CHEAT`가 기본으로 켜집니다. Development Build가 아닌 DEV · QA 빌드는 HB_Cheat 릴리즈 가드(`Treat Non Development As Release`, 기본 켬)에 걸려 실패하니, 그런 칸은 표에서 끄거나 HB_Cheat 설정을 바꾸세요.
+
+## 빌드 플래그
+
+빌드마다 켜고 끄는 bool 값입니다 (예: `BuiltInTable`). 켠 플래그의 심볼을 빌드에 넣고, 커스텀 스텝은 값을 읽어 설정을 바꿀 수 있습니다.
+
+- 플래그는 프로젝트에 하나인 정의 에셋(`HBBuildFlagSettings`)에 적습니다. 정의 편집은 그 에셋의 Inspector에서 합니다.
+  - Build Manager 창 '빌드 플래그'에서 정의를 만들거나(`정의 만들기…`) 기존 정의를 등록합니다. 툴 심볼 표처럼 `EditorBuildSettings` config object(`com.hb.custombuild.build-flags`)로 등록하고, `Assets/` 안 · `Resources` 밖에 둡니다.
+- 값은 프로필마다 정합니다 (창의 체크박스, `FlagValues`). CLI `-buildFlags` · Jenkins `FLAG_<이름>`이 덮어씁니다 ([CLI 빌드](cli.md#인자) · [Jenkins](jenkins.md#파라미터)).
+
+| 정의 필드 | 설명 |
+|---|---|
+| `Name` | 영문자로 시작, 영문 · 숫자 · `_`. 대소문자 무시로 겹치면 안 됨 |
+| `Symbol` | 켜면 넣을 Scripting Define Symbol. 비우면 심볼 없이 값만 (커스텀 스텝용) |
+| `Description` | 창 · Jenkins 파라미터 설명 |
+
+빌드할 때:
+
+- 심볼 설정 스텝 마지막에 모든 플래그 심볼을 빼고 켠 플래그의 심볼을 넣습니다 (DefineContainer · 툴 심볼 표 결과 위에).
+  - DefineContainer 항목에 플래그 심볼이 있으면 플래그 값이 이기고 경고합니다.
+- 커스텀 스텝은 `context.GetFlag("BuiltInTable")`로 읽습니다 ([빌드 스텝](build-steps.md#buildcontext)). 값은 바꿀 수 없습니다.
+
+| 조건 | 결과 |
+|---|---|
+| 등록된 정의 에셋이 없음 · `Assets/` 밖 · `Resources` 안 | 모든 빌드 실패 |
+| 정의 오류 (이름 · 심볼 형식, 중복, 툴 심볼과 같은 심볼 — 툴 심볼 표의 설치 안 된 툴 심볼 포함) | 모든 빌드 실패 |
+| 프로필에 정의에 없는 이름 | LIVE · 배치 실패, 로컬 DEV · QA 경고 (창에서 `제거`) |
+| 프로필에 같은 이름 두 번 | 실패 |
+| 심볼 설정 스텝을 끈 프로필에서 심볼 있는 플래그가 켜짐 | 실패 |
+| 심볼 설정 스텝을 끈 프로필에서 꺼진 플래그의 심볼이 Player Settings에 남아 있음 | 경고 (심볼은 그대로 들어감) |
+| 뒤 스텝 · Unity Build Profile · `extraScriptingDefines`가 플래그 심볼을 값과 다르게 바꿈 | 실패 |
+| LIVE에서 CLI · Jenkins가 프로필 값과 다르게 덮어씀 | 경고 (Jenkins UNSTABLE) |
 
 ## 환경별 씬 제외 (`SceneDefine`)
 

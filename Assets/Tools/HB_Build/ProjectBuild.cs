@@ -22,7 +22,7 @@ namespace HB.CustomBuild.Editor
     #if UNITY_AUTOSTATICS_CLEANUP_ANALYSIS_ENABLED || UNITY_6000_5_OR_NEWER
     [NoAutoStaticsCleanup]
     #endif
-    public class ProjectBuild : EditorWindow
+    public partial class ProjectBuild : EditorWindow
     {
         public enum ESelfBuildPlatform
         {
@@ -228,6 +228,9 @@ namespace HB.CustomBuild.Editor
             EditorGUILayout.Space(8);
 
             DrawLiveToolsSection();
+            EditorGUILayout.Space(8);
+
+            DrawBuildFlagsSection();
             EditorGUILayout.Space(8);
 
             DrawPipelineStepsSequence();
@@ -478,9 +481,10 @@ namespace HB.CustomBuild.Editor
         private void DrawToolDefinesSection()
         {
             EnsureToolCache();
-            EditorGUILayout.BeginVertical("box");
+            // BeginVertical 바로 뒤 GetLastRect는 그룹을 연 직후라 오류가 난다 → 그룹의 Rect를 쓴다
+            Rect sectionRect = EditorGUILayout.BeginVertical("box");
             if (Event.current.type == EventType.Repaint)
-                m_ToolDefinesY = GUILayoutUtility.GetLastRect().y;
+                m_ToolDefinesY = sectionRect.y;
 
             EditorGUILayout.BeginHorizontal();
             m_ShowToolDefines = EditorGUILayout.Foldout(m_ShowToolDefines, $"툴 심볼 (Tool Symbols) — {DescribeToolState()}", true, EditorStyles.foldoutHeader);
@@ -799,11 +803,14 @@ namespace HB.CustomBuild.Editor
                 error = ex.Message;
                 var p = m_SelectedProfile;
                 var target = p.GetResolvedBuildTarget();
-                return new BuildContext
+                var fallback = new BuildContext
                 {
                     Target = target, TargetGroup = BuildHelper.GetTargetGroup(target), BuildType = p.BuildType,
                     IsDevBuild = p.DevBuild, IsDeepProfile = p.DeepProfile, IsCleanBuild = p.CleanBuild, IsAab = p.IsAab, ZipPackage = p.ZipPackage,
                 };
+                if (p.FlagValues != null)
+                    fallback.ProfileFlagValues.AddRange(p.FlagValues);
+                return fallback;
             }
         }
 
@@ -849,13 +856,15 @@ namespace HB.CustomBuild.Editor
                 for (int i = 0; i < allPre.Count; i++ )
                 {
                     var step = allPre[i];
-                    bool conditionActive = step.IsActive(previewContext);
+                    bool conditionActive = PreviewIsActive(step.IsActive, previewContext, out string activeError);
 
                     if (m_ShowOnlyActiveSteps && !conditionActive)
                         continue;
 
                     shownPreCount++;
                     DrawStepRow(step.StepId, step.StepName, step.ExecutionOrder, conditionActive, step.GetType());
+                    if (activeError != null)
+                        EditorGUILayout.HelpBox($"{step.StepName}: IsActive 오류 — {activeError}", MessageType.Error);
                 }
 
                 if (shownPreCount == 0)
@@ -883,13 +892,15 @@ namespace HB.CustomBuild.Editor
                 for (int i = 0; i < allPost.Count; i++ )
                 {
                     var step = allPost[i];
-                    bool conditionActive = step.IsActive(previewContext);
+                    bool conditionActive = PreviewIsActive(step.IsActive, previewContext, out string activeError);
 
                     if (m_ShowOnlyActiveSteps && !conditionActive)
                         continue;
 
                     shownPostCount++;
                     DrawStepRow(step.StepId, step.StepName, step.ExecutionOrder, conditionActive, step.GetType());
+                    if (activeError != null)
+                        EditorGUILayout.HelpBox($"{step.StepName}: IsActive 오류 — {activeError}", MessageType.Error);
                 }
 
                 if (shownPostCount == 0)
@@ -1791,10 +1802,13 @@ namespace HB.CustomBuild.Editor
             // 목록에 없는 프로필(빌드 PC 전용 .gitignore 폴더 등)은 경로와 플랫폼을 직접 넣는다. 플랫폼이 틀리면 배치 빌드가 불일치로 실패한다
             sb.AppendLine("        string(name: 'BUILD_PROFILE_PATH', defaultValue: '', description: '목록에 없는 프로필 경로 직접 입력 (예: Assets/Editor/HBBuild/Profiles/BuildMachine/Live_AOS.asset). 비우면 BUILD_PROFILE 사용')");
             sb.AppendLine($"        choice(name: 'BUILD_TARGET', choices: ['{PROFILE_VALUE}', 'StandaloneWindows64', 'Android', 'iOS'], description: '프로필 플랫폼 ({PROFILE_VALUE} = 생성 시 기록된 플랫폼, 직접 입력한 프로필은 필수)')");
-            // 기본은 프로필 값, 값을 넣은 파라미터만 프로필을 덮어쓴다 (덮어쓸 수 있는 것은 버전 · 버전 코드 · Development뿐)
+            // 기본은 프로필 값, 값을 넣은 파라미터만 프로필을 덮어쓴다 (덮어쓸 수 있는 것은 버전 · 버전 코드 · Development · 빌드 플래그뿐)
             sb.AppendLine($"        choice(name: 'DEV_BUILD', choices: ['{PROFILE_VALUE}', 'true', 'false'], description: 'Development Build ({PROFILE_VALUE} = 프로필 값)')");
             sb.AppendLine("        string(name: 'BUILD_VERSION', defaultValue: '', description: '앱 버전 (Bundle Version, 비우면 프로필 값)')");
             sb.AppendLine("        string(name: 'VERSION_CODE', defaultValue: '', description: '버전 코드 (Android/iOS, 비우면 프로필 값)')");
+            // 생성 때 등록된 빌드 플래그 정의 (정의를 바꾸면 다시 생성)
+            var flagDefinitions = GetJenkinsFlagDefinitions();
+            AppendBuildFlagParameters(sb, flagDefinitions);
 
             // 작업 폴더는 파라미터로 열지 않는다 (빌드 권한만으로 다른 git 폴더를 지정해 checkout -f · clean -fd 하지 못하게)
             if (localFolder)
@@ -1894,6 +1908,7 @@ namespace HB.CustomBuild.Editor
             body.AppendLine($"                    if (params.DEV_BUILD && params.DEV_BUILD != '{PROFILE_VALUE}') overrides << \"-{BuildHelper.DEV_BUILD} ${{params.DEV_BUILD}}\"");
             body.AppendLine($"                    if (params.BUILD_VERSION?.trim()) overrides << \"-{BuildHelper.BUILD_VERSION} \\\"${{params.BUILD_VERSION.trim()}}\\\"\"");
             body.AppendLine($"                    if (params.VERSION_CODE?.trim()) overrides << \"-{BuildHelper.VERSION_CODE} \\\"${{params.VERSION_CODE.trim()}}\\\"\"");
+            AppendBuildFlagOverrides(body, flagDefinitions);
             body.AppendLine("                    if (overrides) {");
             body.AppendLine("                        unityArgs += ' ' + overrides.join(' ')");
             body.AppendLine("                    }");

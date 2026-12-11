@@ -39,17 +39,20 @@ namespace HB.CustomBuild.Editor
         }
 
         /// <summary> Assets/ 아래 .asset, ".." 없음, 폴더 칸에 Resources 없음 (대소문자 무시, 파일 이름은 보지 않음) </summary>
-        public static bool IsAllowedPath(string assetPath, out string error)
+        public static bool IsAllowedPath(string assetPath, out string error) => IsAllowedPath(assetPath, "tool define table", out error);
+
+        /// <summary> 같은 규칙을 빌드 플래그 정의 에셋도 쓴다 (label은 오류 메시지의 에셋 이름) </summary>
+        internal static bool IsAllowedPath(string assetPath, string label, out string error)
         {
             error = null;
             string path = (assetPath ?? string.Empty).Trim().Replace('\\', '/');
             string[] parts = path.Split('/');
             if (!path.StartsWith("Assets/", StringComparison.Ordinal) || !path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
-                error = $"The tool define table must be an .asset under Assets/: '{assetPath}'";
+                error = $"The {label} must be an .asset under Assets/: '{assetPath}'";
             else if (parts.Any(p => p.Length == 0 || p == "." || p == ".."))
-                error = $"The tool define table path must not contain empty, '.' or '..' parts: '{assetPath}'";
+                error = $"The {label} path must not contain empty, '.' or '..' parts: '{assetPath}'";
             else if (parts.Take(parts.Length - 1).Any(p => p.Equals("Resources", StringComparison.OrdinalIgnoreCase)))
-                error = $"The tool define table must not be in a Resources folder (it would ship in the player): '{assetPath}'";
+                error = $"The {label} must not be in a Resources folder (it would ship in the player): '{assetPath}'";
             return error == null;
         }
 
