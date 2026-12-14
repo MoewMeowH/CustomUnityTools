@@ -6,14 +6,19 @@ using UnityEngine;
 namespace InGameConsoleSystem
 {
     /// <summary>
-    /// 고정 크기 링 목록 (오래된 것부터 버림). ListView.itemsSource로 쓰므로 비제네릭 IList를 읽기 전용으로 구현한다
-    /// (ListView는 Count · 인덱서만 쓴다). 앞에서 빼기 · 뒤에 넣기가 O(1) — List.RemoveAt(0)의 배열 이동이 없다.
+    /// 고정 크기 링 목록 (가득 차면 가장 오래된 Info · Warning부터 버리고, 모두 에러일 때만 가장 오래된 에러를 버림).
+    /// 코어 기록 · 에디터 창 · 인게임 목록이 같은 규칙으로 버려야 서로 어긋나지 않으므로 셋 다 이 클래스를 쓴다.
+    /// ListView.itemsSource로 쓰므로 비제네릭 IList를 읽기 전용으로 구현한다 (ListView는 Count · 인덱서만 쓴다).
+    /// 뒤에 넣기는 O(1)이고, 가득 차서 중간을 버릴 때는 버린 자리 앞뒤 중 짧은 쪽을 한 칸 옮긴다 (Array.Copy).
     /// </summary>
     internal sealed class LogRing : IList, IReadOnlyList<HLogCore.LogEntry>
     {
         private HLogCore.LogEntry[] m_Items;
         private int m_Head;
         private int m_Count;
+        // 맨 앞에서부터 이어진 에러 개수의 아래 한계 ([0, m_ErrorRun)은 모두 에러). 버릴 자리를 찾을 때 이어서 늘리므로 다시 훑지 않는다.
+        // 줄이거나 0으로 두는 것은 언제나 맞다
+        private int m_ErrorRun;
 
         public LogRing(int capacity)
         {
@@ -32,35 +37,107 @@ namespace InGameConsoleSystem
             }
         }
 
-        public HLogCore.LogEntry First => m_Count > 0 ? m_Items[m_Head] : null;
         public HLogCore.LogEntry Last => m_Count > 0 ? m_Items[(m_Head + m_Count - 1) % m_Items.Length] : null;
 
-        /// <summary>뒤에 넣는다. 가득 찼으면 가장 오래된 것을 빼서 돌려준다 (없으면 null).</summary>
+        /// <summary>에러로 보고 가장 나중에 버리는 종류 (Error · Exception · Assert)</summary>
+        internal static bool IsError(LogType type) =>
+            type == LogType.Error || type == LogType.Exception || type == LogType.Assert;
+
+        /// <summary>뒤에 넣는다. 가득 찼으면 가장 오래된 비에러(모두 에러면 가장 오래된 에러)를 빼서 돌려준다 (없으면 null).</summary>
         public HLogCore.LogEntry Push(HLogCore.LogEntry entry)
         {
-            HLogCore.LogEntry evicted = null;
-            if (m_Count == m_Items.Length)
+            if (m_Count < m_Items.Length)
             {
-                evicted = m_Items[m_Head];
+                m_Items[(m_Head + m_Count) % m_Items.Length] = entry;
+                m_Count++;
+                return null;
+            }
+
+            int victim = FirstNonErrorIndex();
+            if (victim == m_Count) victim = 0;
+
+            var evicted = this[victim];
+            if (victim <= m_Count - 1 - victim)
+            {
+                // 뺀 자리 앞을 한 칸씩 뒤로 옮기면 맨 앞 칸이 빈다. 가득 찬 링이라 그 칸이 새 끝자리다
+                ShiftFrontRight(victim);
                 m_Items[m_Head] = entry;
                 m_Head = (m_Head + 1) % m_Items.Length;
             }
             else
             {
-                m_Items[(m_Head + m_Count) % m_Items.Length] = entry;
-                m_Count++;
+                // 뒤쪽이 더 짧으면 (에러가 앞에 쌓여 비에러가 끝 가까이에만 있을 때) 뒤쪽을 한 칸 앞으로 당기고 끝에 넣는다
+                ShiftBackLeft(victim);
+                m_Items[(m_Head + m_Count - 1) % m_Items.Length] = entry;
             }
+            // 앞쪽 에러 묶음은 그대로 앞에 있다. 모두 에러여서 맨 앞 에러를 뺐으면 하나 줄어든다
+            if (victim < m_ErrorRun) m_ErrorRun--;
             return evicted;
         }
 
-        public HLogCore.LogEntry PopFirst()
+        /// <summary>맨 앞에서부터 처음 나오는 비에러의 인덱스 (모두 에러면 Count)</summary>
+        public int FirstNonErrorIndex()
         {
-            if (m_Count == 0) return null;
-            var first = m_Items[m_Head];
-            m_Items[m_Head] = null;
-            m_Head = (m_Head + 1) % m_Items.Length;
+            while (m_ErrorRun < m_Count && IsError(this[m_ErrorRun].LogType)) m_ErrorRun++;
+            return m_ErrorRun;
+        }
+
+        /// <summary>그 자리를 뺀다 (앞뒤 중 짧은 쪽을 한 칸 옮김). IList.RemoveAt은 읽기 전용이라 이름을 달리한다</summary>
+        public void RemoveAtIndex(int index)
+        {
+            if ((uint)index >= (uint)m_Count) throw new ArgumentOutOfRangeException(nameof(index));
+            if (index <= m_Count - 1 - index)
+            {
+                ShiftFrontRight(index);
+                m_Items[m_Head] = null;
+                m_Head = (m_Head + 1) % m_Items.Length;
+            }
+            else
+            {
+                ShiftBackLeft(index);
+                m_Items[(m_Head + m_Count - 1) % m_Items.Length] = null;
+            }
             m_Count--;
-            return first;
+            if (index < m_ErrorRun) m_ErrorRun--;
+        }
+
+        /// <summary>논리 인덱스 [0, k)를 한 칸 뒤 [1, k+1)로 옮긴다 (k번 자리는 덮인다). 링이 배열 끝을 넘으면 나눠 옮긴다</summary>
+        private void ShiftFrontRight(int k)
+        {
+            if (k <= 0) return;
+            int length = m_Items.Length;
+            if (m_Head + k < length)
+            {
+                Array.Copy(m_Items, m_Head, m_Items, m_Head + 1, k);
+                return;
+            }
+            // 배열 앞쪽으로 넘어간 부분 → 배열 끝 한 칸을 맨 앞으로 → 배열 끝까지 남은 부분
+            int wrapped = m_Head + k - length;
+            if (wrapped > 0) Array.Copy(m_Items, 0, m_Items, 1, wrapped);
+            m_Items[0] = m_Items[length - 1];
+            Array.Copy(m_Items, m_Head, m_Items, m_Head + 1, length - 1 - m_Head);
+        }
+
+        /// <summary>논리 인덱스 [k+1, Count)를 한 칸 앞 [k, Count-1)로 옮긴다 (k번 자리는 덮이고 끝자리는 그대로). 배열 끝에서 나눠 옮긴다</summary>
+        private void ShiftBackLeft(int k)
+        {
+            int length = m_Items.Length;
+            int remaining = m_Count - 1 - k;
+            while (remaining > 0)
+            {
+                int dst = (m_Head + k) % length;
+                if (dst == length - 1)
+                {
+                    m_Items[dst] = m_Items[0];
+                    k++;
+                    remaining--;
+                    continue;
+                }
+                int chunk = Math.Min(remaining, length - 1 - dst);
+                Array.Copy(m_Items, dst + 1, m_Items, dst, chunk);
+                k += chunk;
+                remaining -= chunk;
+            }
         }
 
         public void Clear()
@@ -68,6 +145,7 @@ namespace InGameConsoleSystem
             Array.Clear(m_Items, 0, m_Items.Length);
             m_Head = 0;
             m_Count = 0;
+            m_ErrorRun = 0;
         }
 
         /// <summary>크기를 바꾼다. 최신 것부터 새 크기만큼 남긴다.</summary>
@@ -82,6 +160,7 @@ namespace InGameConsoleSystem
             m_Items = next;
             m_Head = 0;
             m_Count = keep;
+            m_ErrorRun = 0;
         }
 
         /// <summary>조건에 맞는 것만 순서대로 남긴다 (같은 배열 안에서 앞으로 당김 — 새 배열 없음)</summary>
@@ -97,6 +176,7 @@ namespace InGameConsoleSystem
             }
             for (int i = write; i < m_Count; i++) m_Items[(m_Head + i) % m_Items.Length] = null;
             m_Count = write;
+            m_ErrorRun = 0;
         }
 
         public int IndexOf(HLogCore.LogEntry entry)
@@ -192,22 +272,28 @@ namespace InGameConsoleSystem
         {
             /// <summary>상한으로 밀려난 로그 (없으면 null)</summary>
             public HLogCore.LogEntry Evicted;
-            /// <summary>밀려나며 보이는 목록 맨 앞에서 빠진 개수 (0 또는 1)</summary>
-            public int RemovedFromVisibleFront;
+            /// <summary>밀려난 로그가 보이는 목록에서 빠진 자리 (넣기 전 인덱스, 안 보이던 로그면 -1)</summary>
+            public int RemovedVisibleIndex;
             /// <summary>보이는 목록 뒤에 붙었는지</summary>
             public bool AddedToVisible;
         }
 
         public AddResult Add(HLogCore.LogEntry entry)
         {
-            var result = new AddResult();
+            var result = new AddResult { RemovedVisibleIndex = -1 };
             if (entry == null) return result;
 
             result.Evicted = m_All.Push(entry);
-            if (result.Evicted != null && ReferenceEquals(m_Visible.First, result.Evicted))
+            if (result.Evicted != null)
             {
-                m_Visible.PopFirst();
-                result.RemovedFromVisibleFront = 1;
+                // 보이는 목록은 전체의 순서를 지킨 부분집합이다. 빠진 로그 앞은 모두 에러이므로, 보이는 목록에 있다면
+                // 비에러면 보이는 목록의 첫 비에러, 에러면(모두 에러였음) 보이는 목록의 맨 앞이다
+                int index = LogRing.IsError(result.Evicted.LogType) ? 0 : m_Visible.FirstNonErrorIndex();
+                if (index < m_Visible.Count && ReferenceEquals(m_Visible[index], result.Evicted))
+                {
+                    m_Visible.RemoveAtIndex(index);
+                    result.RemovedVisibleIndex = index;
+                }
             }
 
             if (Matches(entry))

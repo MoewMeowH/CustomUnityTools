@@ -2144,8 +2144,14 @@ public class HB_InGameConsoleUI : MonoBehaviour
         {
             pressEntry = null;
         }
-        removedFrontRows += result.RemovedFromVisibleFront;
-        if (result.AddedToVisible || result.RemovedFromVisibleFront > 0)
+        // 위를 보고 있을 때 지금 보는 위치보다 앞에서 빠진 줄만 스크롤 보정에 센다.
+        // 스크롤 값은 프레임 끝에 한 번만 고치므로 이번 프레임에 이미 센 줄만큼 당긴 위치와 비교한다
+        if (result.RemovedVisibleIndex >= 0 && logListScroll != null
+            && result.RemovedVisibleIndex * LogRowHeight < logListScroll.verticalScroller.value - removedFrontRows * LogRowHeight)
+        {
+            removedFrontRows++;
+        }
+        if (result.AddedToVisible || result.RemovedVisibleIndex >= 0)
         {
             isLogListDirty = true;
         }

@@ -84,13 +84,148 @@ namespace InGameConsoleSystem.Tests
 
             var r = list.Add(Entry("i3"));
             Assert.AreEqual("w1", r.Evicted.Message);
-            Assert.AreEqual(1, r.RemovedFromVisibleFront, "보이던 로그가 밀려나면 보이는 목록 앞에서 빠짐");
+            Assert.AreEqual(0, r.RemovedVisibleIndex, "보이던 로그가 밀려나면 보이는 목록에서 빠짐");
             Assert.AreEqual(0, list.Visible.Count);
 
             r = list.Add(Entry("i4"));
             Assert.AreEqual("i1", r.Evicted.Message);
-            Assert.AreEqual(0, r.RemovedFromVisibleFront, "안 보이던 로그가 밀려나면 보이는 목록은 그대로");
+            Assert.AreEqual(-1, r.RemovedVisibleIndex, "안 보이던 로그가 밀려나면 보이는 목록은 그대로");
             Assert.AreEqual(3, list.TotalCount);
+        }
+
+        [Test]
+        public void Ring_Full_EvictsOldestNonErrorFirst_ErrorsKeepOrder()
+        {
+            var ring = new LogRing(4);
+            ring.Push(Entry("e1", LogType.Error));
+            ring.Push(Entry("x1", LogType.Exception));
+            var w = Entry("w1", LogType.Warning);
+            ring.Push(w);
+            ring.Push(Entry("i1"));
+
+            Assert.AreSame(w, ring.Push(Entry("i2")), "앞쪽 에러는 건너뛰고 가장 오래된 비에러를 버림");
+            CollectionAssert.AreEqual(new[] { "e1", "x1", "i1", "i2" }, Messages(ring), "에러는 순서 그대로 남음");
+
+            ring.Push(Entry("i3"));
+            CollectionAssert.AreEqual(new[] { "e1", "x1", "i2", "i3" }, Messages(ring));
+        }
+
+        [Test]
+        public void Ring_ErrorsAcrossArrayEnd_ShiftKeepsOrder()
+        {
+            // 링이 배열 끝을 넘은 상태에서 앞쪽 에러 묶음을 옮겨도 순서가 맞는지 (Array.Copy를 나눠 옮기는 길)
+            var ring = new LogRing(5);
+            for (int i = 0; i < 3; i++) ring.Push(Entry("old" + i));
+            ring.Push(Entry("e1", LogType.Error));
+            ring.Push(Entry("e2", LogType.Error));
+            ring.Push(Entry("i1")); // old0 버림 → 시작 칸이 1
+            ring.Push(Entry("i2")); // old1
+            ring.Push(Entry("i3")); // old2 → 시작 칸 3, e1 e2가 배열 끝에 걸침
+            CollectionAssert.AreEqual(new[] { "e1", "e2", "i1", "i2", "i3" }, Messages(ring));
+
+            for (int i = 4; i < 12; i++) ring.Push(Entry("i" + i));
+            CollectionAssert.AreEqual(new[] { "e1", "e2", "i9", "i10", "i11" }, Messages(ring), "어느 시작 칸에서도 에러는 앞에 그대로");
+
+            ring.Push(Entry("e3", LogType.Error));
+            ring.Push(Entry("e4", LogType.Error));
+            ring.Push(Entry("e5", LogType.Error));
+            CollectionAssert.AreEqual(new[] { "e1", "e2", "e3", "e4", "e5" }, Messages(ring));
+            ring.Push(Entry("i12"));
+            CollectionAssert.AreEqual(new[] { "e2", "e3", "e4", "e5", "i12" }, Messages(ring), "모두 에러면 가장 오래된 에러를 버림");
+        }
+
+        [Test]
+        public void Ring_AllErrors_EvictsOldestError()
+        {
+            var ring = new LogRing(2);
+            var e1 = Entry("e1", LogType.Error);
+            ring.Push(e1);
+            ring.Push(Entry("a1", LogType.Assert));
+            Assert.AreSame(e1, ring.Push(Entry("i1")));
+            CollectionAssert.AreEqual(new[] { "a1", "i1" }, Messages(ring));
+        }
+
+        [Test]
+        public void Ring_RemoveAt_KeepsOrder()
+        {
+            var ring = new LogRing(4);
+            for (int i = 0; i < 4; i++) ring.Push(Entry("m" + i));
+            ring.RemoveAtIndex(2);
+            CollectionAssert.AreEqual(new[] { "m0", "m1", "m3" }, Messages(ring));
+            ring.Push(Entry("m4"));
+            CollectionAssert.AreEqual(new[] { "m0", "m1", "m3", "m4" }, Messages(ring));
+        }
+
+        [Test]
+        public void Ring_ErrorsPiledUp_InfoEvictedFromBack_KeepsOrder()
+        {
+            // 에러가 앞에 쌓이고 비에러가 끝 가까이에만 있으면 뒤쪽을 당기는 길로 버린다
+            var ring = new LogRing(5);
+            for (int i = 1; i <= 4; i++) ring.Push(Entry("e" + i, LogType.Error));
+            ring.Push(Entry("i1"));
+            for (int i = 2; i <= 6; i++)
+            {
+                Assert.AreEqual("i" + (i - 1), ring.Push(Entry("i" + i)).Message);
+                CollectionAssert.AreEqual(new[] { "e1", "e2", "e3", "e4", "i" + i }, Messages(ring));
+            }
+        }
+
+        [Test]
+        public void Ring_RandomOps_MatchReferenceList()
+        {
+            // 시작 칸 · 배열 끝 걸침 · 앞뒤 옮기기 길을 고루 지나도록 무작위로 넣고 빼서 단순 목록과 비교한다
+            var random = new System.Random(12345);
+            var types = new[] { LogType.Log, LogType.Warning, LogType.Error, LogType.Exception };
+            for (int capacity = 1; capacity <= 9; capacity++)
+            {
+                var ring = new LogRing(capacity);
+                var expected = new List<HLogCore.LogEntry>();
+                for (int step = 0; step < 400; step++)
+                {
+                    if (expected.Count > 0 && random.Next(5) == 0)
+                    {
+                        int index = random.Next(expected.Count);
+                        ring.RemoveAtIndex(index);
+                        expected.RemoveAt(index);
+                    }
+                    else
+                    {
+                        var entry = Entry("s" + step, types[random.Next(types.Length)]);
+                        HLogCore.LogEntry evicted = null;
+                        if (expected.Count == capacity)
+                        {
+                            int victim = expected.FindIndex(e => !LogRing.IsError(e.LogType));
+                            if (victim < 0) victim = 0;
+                            evicted = expected[victim];
+                            expected.RemoveAt(victim);
+                        }
+                        expected.Add(entry);
+                        Assert.AreSame(evicted, ring.Push(entry), $"capacity {capacity} step {step}");
+                    }
+                    CollectionAssert.AreEqual(expected, ring, $"capacity {capacity} step {step}");
+                }
+            }
+        }
+
+        [Test]
+        public void Evicted_FromMiddleOfVisible_ReportsIndex()
+        {
+            var list = new ConsoleLogList(3);
+            list.Add(Entry("e1", LogType.Error));
+            list.Add(Entry("i1"));
+            list.Add(Entry("i2"));
+
+            var r = list.Add(Entry("i3"));
+            Assert.AreEqual("i1", r.Evicted.Message, "에러는 남기고 가장 오래된 Info를 버림");
+            Assert.AreEqual(1, r.RemovedVisibleIndex);
+            CollectionAssert.AreEqual(new[] { "e1", "i2", "i3" }, Messages(list.Visible));
+        }
+
+        private static string[] Messages(LogRing ring)
+        {
+            var result = new string[ring.Count];
+            for (int i = 0; i < ring.Count; i++) result[i] = ring[i].Message;
+            return result;
         }
 
         [Test]
@@ -233,7 +368,7 @@ namespace InGameConsoleSystem.Tests
             Assert.AreEqual(HLogCore.MinMaxLogCount, HLogCore.ClampMaxLogCount(0));
             Assert.AreEqual(HLogCore.MaxMaxLogCount, HLogCore.ClampMaxLogCount(1000000));
             Assert.AreEqual(5000, HLogCore.ClampMaxLogCount(5000));
-            Assert.AreEqual(5000, HLogCore.DefaultMaxLogCount);
+            Assert.AreEqual(10000, HLogCore.DefaultMaxLogCount);
         }
 
 #if USE_HLOG
@@ -288,6 +423,37 @@ namespace InGameConsoleSystem.Tests
             {
                 HLogCore.MaxLogCount = original;
                 HLogCore.Clear();
+            }
+        }
+
+        [Test]
+        public void Core_Full_KeepsErrors_DropsInfoFirst()
+        {
+            int original = HLogCore.MaxLogCount;
+            bool wasEnabled = HLogCore.IsLogEnabled;
+            try
+            {
+                HLogCore.IsLogEnabled = true;
+                HLogCore.MaxLogCount = 100;
+                HLogCore.Clear();
+                // 컴파일 오류가 남아 있으면 Clear 뒤에도 있으므로 그만큼 뺀 자리에서 센다
+                HLogCore.GetLogTypeCounts(out _, out _, out int baseErrors);
+                HLogCore.AddExternalEntry("core error", LogType.Error);
+                for (int i = 0; i < 300; i++) HLogCore.AddExternalEntry("m" + i, LogType.Log);
+
+                Assert.AreEqual(100, HLogCore.HistoryCount);
+                var history = HLogCore.History;
+                Assert.AreEqual("core error", history[baseErrors].Message, "Info가 쏟아져도 에러는 남음");
+                Assert.AreEqual("m299", history[99].Message);
+                HLogCore.GetLogTypeCounts(out int info, out _, out int error);
+                Assert.AreEqual(baseErrors + 1, error);
+                Assert.AreEqual(99 - baseErrors, info);
+            }
+            finally
+            {
+                HLogCore.MaxLogCount = original;
+                HLogCore.Clear();
+                HLogCore.IsLogEnabled = wasEnabled;
             }
         }
 #endif

@@ -62,7 +62,7 @@ namespace InGameConsoleSystem
         [SerializeField] private float uiScale = 1f;
 
         [Header("Logs")]
-        [Tooltip("보관하는 로그 최대 개수 (100~20000). 넘치면 오래된 것부터 버립니다. 인게임 콘솔 목록도 같은 개수를 보관합니다. 개발 빌드는 로그마다 스택 문자열이 있어 많을수록 메모리를 더 씁니다.")]
+        [Tooltip("보관하는 로그 최대 개수 (100~20000). 넘치면 가장 오래된 Info · Warning부터 버리고, 모두 에러일 때만 가장 오래된 에러를 버립니다. 인게임 콘솔 목록도 같은 개수를 보관합니다. 개발 빌드는 로그마다 스택 문자열이 있어 많을수록 메모리를 더 씁니다.")]
         [Range(HLogCore.MinMaxLogCount, HLogCore.MaxMaxLogCount)]
         [SerializeField] private int maxLogCount = HLogCore.DefaultMaxLogCount;
 

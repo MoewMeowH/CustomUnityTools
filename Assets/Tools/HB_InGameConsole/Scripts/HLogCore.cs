@@ -227,8 +227,12 @@ public static class HLogCore
     /// <summary>IsLogEnabled가 바뀔 때 (메인 스레드)</summary>
     public static event Action<bool> OnLogEnableChanged { add => s_LogEnableChanged.Add(value); remove => s_LogEnableChanged.Remove(value); }
 
+    private static readonly EventList<Action> s_HistoryReplaced = new EventList<Action>();
+    /// <summary>기록 중간이 바뀌었을 때 (컴파일 메시지를 바꿔 끼움, 메인 스레드) — 목록을 History로 다시 채운다</summary>
+    internal static event Action OnHistoryReplaced { add => s_HistoryReplaced.Add(value); remove => s_HistoryReplaced.Remove(value); }
+
     /// <summary>보관 로그 개수 기본값 (설정 에셋 Max Log Count의 기본값)</summary>
-    public const int DefaultMaxLogCount = 5000;
+    public const int DefaultMaxLogCount = 10000;
     public const int MinMaxLogCount = 100;
     public const int MaxMaxLogCount = 20000;
 
@@ -266,15 +270,13 @@ public static class HLogCore
     // 상태 (메인 스레드에서만 바뀌는 것은 따로 표시)
     // ---------------------------------------------------------------------------------------------
 
-    // 기록: 고정 크기 링 버퍼. s_Lock 안에서만 바뀐다 (읽기 API가 다른 스레드에서 불릴 수 있으므로)
+    // 기록: 고정 크기 링 (콘솔 목록과 같은 버리기 규칙 — 에러는 가장 나중에). s_Lock 안에서만 바뀐다 (읽기 API가 다른 스레드에서 불릴 수 있으므로)
     private static readonly object s_Lock = new object();
-    // 크기를 바꾸면(MaxLogCount) 새 배열로 바꾼다. 다른 스레드는 s_Capacity만 잠금 없이 읽는다
-    private static LogEntry[] s_Ring = new LogEntry[DefaultMaxLogCount];
+    // 다른 스레드는 s_Capacity만 잠금 없이 읽는다
+    private static readonly InGameConsoleSystem.LogRing s_Ring = new InGameConsoleSystem.LogRing(DefaultMaxLogCount);
     private static int s_Capacity = DefaultMaxLogCount;
     // 설정 에셋 값은 세션마다 처음 Initialize 때 한 번만 넣는다 (Shutdown 뒤 다시 시작해도 코드에서 바꾼 값을 유지)
     private static bool s_CapacityFromSettingsApplied;
-    private static int s_RingHead; // 가장 오래된 항목의 위치
-    private static int s_RingCount;
     private static int s_InfoCount;
     private static int s_WarningCount;
     private static int s_ErrorCount;
@@ -321,6 +323,11 @@ public static class HLogCore
     private static bool s_IsFlushing;
 #if UNITY_EDITOR
     private static int s_EditorTick;
+
+    // 지금 컴파일 상태의 경고 · 오류 (에디트 모드). 기록에 넣은 항목을 들고 있다가 다음 컴파일 때 빼고 바꿔 끼운다. s_Lock
+    private static LogEntry[] s_CompilerEntries = Array.Empty<LogEntry>();
+    // 같은 글이 Unity 로그 콜백으로도 오므로 거른다. 다른 스레드가 읽으므로 고치지 않고 통째로 바꿔 끼운다
+    private static HashSet<string> s_CompilerMessageTexts = new HashSet<string>(StringComparer.Ordinal);
 #endif
 
     /// <summary> 값 형식 · string 게터: 이전 값과 같으면 박싱 · 문자열 변환 없이 끝낸다 (Watch&lt;T&gt;) </summary>
@@ -428,6 +435,7 @@ public static class HLogCore
         ConsoleUI,
         AddExternalEntry,
         SetMaxLogCount,
+        SetCompilerMessages,
         Count
     }
 
@@ -476,10 +484,10 @@ public static class HLogCore
 #if USE_HLOG
             lock (s_Lock)
             {
-                var copy = new LogEntry[s_RingCount];
-                for (int i = 0; i < s_RingCount; i++)
+                var copy = new LogEntry[s_Ring.Count];
+                for (int i = 0; i < copy.Length; i++)
                 {
-                    copy[i] = s_Ring[(s_RingHead + i) % s_Ring.Length];
+                    copy[i] = s_Ring[i];
                 }
                 return copy;
             }
@@ -490,8 +498,8 @@ public static class HLogCore
     }
 
     /// <summary>
-    /// 보관하는 로그 최대 개수 (<see cref="MinMaxLogCount"/>~<see cref="MaxMaxLogCount"/>). 넘치면 오래된 것부터 버립니다.
-    /// 처음 값은 설정 에셋의 Max Log Count (세션의 첫 Initialize 때 — 그 전에 코드로 넣었으면 코드 값). 줄이면 오래된 로그부터 버립니다 (이벤트 없음 — 콘솔 UI는 다음 로그 · 다시 열 때 맞춤).
+    /// 보관하는 로그 최대 개수 (<see cref="MinMaxLogCount"/>~<see cref="MaxMaxLogCount"/>). 넘치면 가장 오래된 Info · Warning부터 버리고, 모두 에러일 때만 가장 오래된 에러를 버립니다.
+    /// 처음 값은 설정 에셋의 Max Log Count (세션의 첫 Initialize 때 — 그 전에 코드로 넣었으면 코드 값). 줄이면 종류와 상관없이 오래된 로그부터 버립니다 (이벤트 없음 — 콘솔 UI는 다음 로그 · 다시 열 때 맞춤).
     /// 읽기는 어느 스레드에서나, 설정은 메인 스레드 전용. USE_HLOG가 없으면 0이고 설정해도 아무것도 하지 않습니다.
     /// </summary>
     public static int MaxLogCount
@@ -519,7 +527,7 @@ public static class HLogCore
         get
         {
 #if USE_HLOG
-            lock (s_Lock) return s_RingCount;
+            lock (s_Lock) return s_Ring.Count;
 #else
             return 0;
 #endif
@@ -642,7 +650,13 @@ public static class HLogCore
             ClearRingLocked();
             s_WatchMap.Clear();
             s_KnownTags.Clear();
+#if UNITY_EDITOR
+            s_CompilerEntries = Array.Empty<LogEntry>();
+#endif
         }
+#if UNITY_EDITOR
+        Volatile.Write(ref s_CompilerMessageTexts, new HashSet<string>(StringComparer.Ordinal));
+#endif
         s_WatchGetters.Clear();
         // 채널 캐시는 비우지 않는다: 생성 코드의 정적 채널(HLog.Common.Channel 등)은 [NoAutoStaticsCleanup]이라
         // 플레이 사이에 살아 있으므로, 캐시를 비우면 HLog.Get("Common")이 다른 인스턴스를 만들어 채널 On/Off가 어긋난다.
@@ -673,6 +687,13 @@ public static class HLogCore
         UnityEditor.EditorApplication.update += EditorUpdate;
         UnityEditor.EditorApplication.playModeStateChanged -= OnEditorPlayModeChanged;
         UnityEditor.EditorApplication.playModeStateChanged += OnEditorPlayModeChanged;
+
+        // HLog 창이 닫혀 있어도 에디트 모드 로그를 모은다. Play 진입(리로드 포함)은 AutoInitialize가 맡는다.
+        // batchmode(CI 빌드 · 명령줄 시험)는 볼 사람이 없으므로 모으지 않는다
+        if (!UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode && !Application.isBatchMode)
+        {
+            InitializeCore(deferAssetReads: true);
+        }
     }
 
     private static void EditorUpdate()
@@ -709,7 +730,31 @@ public static class HLogCore
 #if USE_HLOG
         if (!RequireMainThread(MainThreadApi.Initialize)) return;
 
-        DiscoverAllChannels();
+        InitializeCore(deferAssetReads: false);
+#endif
+    }
+
+#if USE_HLOG
+    /// <param name="deferAssetReads">
+    /// 에디터 리로드 도중([InitializeOnLoad])에는 에셋이 아직 안 읽혀 설정 에셋이 기본값 인스턴스로 굳을 수 있다 →
+    /// 채널 설정 · 설정 에셋 읽기는 리로드 뒤(delayCall)로 미루고 수집만 바로 시작한다.
+    /// </param>
+    private static void InitializeCore(bool deferAssetReads)
+    {
+#if UNITY_EDITOR
+        if (deferAssetReads)
+        {
+            UnityEditor.EditorApplication.delayCall += () =>
+            {
+                DiscoverAllChannels();
+                ApplyCapacityFromSettings();
+            };
+        }
+        else
+#endif
+        {
+            DiscoverAllChannels();
+        }
         InstallTickIntoPlayerLoop();
 
         lock (s_IngressGate)
@@ -718,12 +763,7 @@ public static class HLogCore
             s_IsRunning = true;
         }
 
-        if (!s_CapacityFromSettingsApplied)
-        {
-            s_CapacityFromSettingsApplied = true;
-            var settings = InGameConsoleSystem.InGameConsoleSettings.Instance;
-            SetCapacity(ClampMaxLogCount(settings != null ? settings.MaxLogCount : DefaultMaxLogCount));
-        }
+        if (!deferAssetReads) ApplyCapacityFromSettings();
 
 #if UNITY_EDITOR
         if (Application.GetStackTraceLogType(LogType.Log) == StackTraceLogType.None)
@@ -738,8 +778,16 @@ public static class HLogCore
         // Threaded 이벤트는 메인 스레드 로그를 포함한 모든 스레드의 로그를 받는다
         Application.logMessageReceivedThreaded -= HandleUnityLogThreaded;
         Application.logMessageReceivedThreaded += HandleUnityLogThreaded;
-#endif
     }
+
+    private static void ApplyCapacityFromSettings()
+    {
+        if (s_CapacityFromSettingsApplied) return;
+        s_CapacityFromSettingsApplied = true;
+        var settings = InGameConsoleSystem.InGameConsoleSettings.Instance;
+        SetCapacity(ClampMaxLogCount(settings != null ? settings.MaxLogCount : DefaultMaxLogCount));
+    }
+#endif
 
     /// <summary>
     /// 로그 수집 · Watch 평가 · 대기 로그 처리를 모두 멈춥니다. 대기 중인 다른 스레드 로그는 버립니다. 메인 스레드 전용.
@@ -763,6 +811,7 @@ public static class HLogCore
 
     /// <summary>
     /// 기록을 비웁니다. 아직 처리되지 않은 다른 스레드 대기 로그도 버립니다. 태그와 Watch는 남습니다. 메인 스레드 전용.
+    /// 에디터에서는 Unity 콘솔처럼 지금 남아 있는 컴파일 오류는 지우지 않습니다 (컴파일 경고는 지움).
     /// </summary>
     public static void Clear()
     {
@@ -777,6 +826,15 @@ public static class HLogCore
         lock (s_Lock)
         {
             ClearRingLocked();
+#if UNITY_EDITOR
+            if (Volatile.Read(ref s_IsLogEnabled))
+            {
+                foreach (var entry in s_CompilerEntries)
+                {
+                    if (entry.LogType == LogType.Error) PushLocked(entry);
+                }
+            }
+#endif
         }
 
         foreach (var handler in s_LogsCleared.Snapshot)
@@ -1194,6 +1252,10 @@ public static class HLogCore
     {
         if (s_SuppressCoreCapture) return;
         if (!Volatile.Read(ref s_IsLogEnabled)) return;
+#if UNITY_EDITOR
+        // 컴파일 메시지는 SetCompilerMessages가 넣는다 (콜백은 컴파일이 끝난 뒤 같은 글로 또 온다)
+        if ((type == LogType.Error || type == LogType.Warning) && Volatile.Read(ref s_CompilerMessageTexts).Contains(condition)) return;
+#endif
 
         DateTime receivedAt = DateTime.Now;
         // 채널 로그 호출 중이면 그 채널 태그 (LogChannel이 출력하는 동안만 이 스레드에 설정됨 — 문자열에서 다시 해석하지 않는다).
@@ -1236,7 +1298,7 @@ public static class HLogCore
     }
 
     /// <summary>
-    /// Unity 로그 콜백을 거치지 않은 기록을 넣는다 (도메인 리로드로 지워진 컴파일 메시지를 다시 넣을 때). 메인 스레드 전용.
+    /// Unity 로그 콜백을 거치지 않은 기록을 넣는다 (시험용). 메인 스레드 전용.
     /// Unity 콘솔에는 다시 찍지 않는다.
     /// </summary>
     internal static void AddExternalEntry(string message, LogType type)
@@ -1245,6 +1307,93 @@ public static class HLogCore
         if (!Volatile.Read(ref s_IsLogEnabled)) return;
 
         AddEntry(new LogEntry(message, string.Empty, type), Volatile.Read(ref s_LogGeneration));
+    }
+
+#if UNITY_EDITOR
+    /// <summary>
+    /// 지금 컴파일 상태의 경고 · 오류로 바꿔 끼운다 (에디트 모드, 컴파일이 끝날 때 · 리로드 뒤). 메인 스레드 전용.
+    /// 예전 컴파일 메시지 중 없어진 것과, 같은 글로 콜백을 통해 먼저 들어온 항목을 기록에서 빼고, 기록에 없는 것만 뒤에 붙인 뒤 <see cref="OnHistoryReplaced"/>를 낸다.
+    /// 예전과 (글, 종류)가 같은 메시지는 그 항목을 그대로 둔다 (기록 속 자리 · 창의 선택이 컴파일마다 풀리지 않게).
+    /// </summary>
+    internal static void SetCompilerMessages(IReadOnlyList<KeyValuePair<string, LogType>> messages)
+    {
+        if (!RequireMainThread(MainThreadApi.SetCompilerMessages)) return;
+
+        var texts = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < messages.Count; i++) texts.Add(messages[i].Key);
+
+        var previousTexts = Volatile.Read(ref s_CompilerMessageTexts);
+        Volatile.Write(ref s_CompilerMessageTexts, texts);
+        bool enabled = Volatile.Read(ref s_IsLogEnabled);
+
+        lock (s_Lock)
+        {
+            var previousEntries = new HashSet<LogEntry>(s_CompilerEntries);
+            var reusable = new List<LogEntry>(s_CompilerEntries);
+            var entries = new LogEntry[messages.Count];
+            for (int i = 0; i < messages.Count; i++)
+            {
+                int found = -1;
+                for (int j = 0; j < reusable.Count; j++)
+                {
+                    if (reusable[j].LogType == messages[i].Value && string.Equals(reusable[j].RawMessage, messages[i].Key, StringComparison.Ordinal))
+                    {
+                        found = j;
+                        break;
+                    }
+                }
+                if (found >= 0)
+                {
+                    entries[i] = reusable[found];
+                    reusable.RemoveAt(found);
+                }
+                else
+                {
+                    entries[i] = new LogEntry(messages[i].Key, string.Empty, messages[i].Value);
+                }
+            }
+
+            var keep = new HashSet<LogEntry>(entries);
+            var inRing = new HashSet<LogEntry>();
+            s_Ring.RemoveWhereNot(entry =>
+            {
+                if (keep.Contains(entry))
+                {
+                    inRing.Add(entry);
+                    return true;
+                }
+                bool remove = previousEntries.Contains(entry)
+                              || ((entry.LogType == LogType.Error || entry.LogType == LogType.Warning)
+                                  && (texts.Contains(entry.RawMessage) || previousTexts.Contains(entry.RawMessage)));
+                if (remove) UpdateLogCountsLocked(entry, -1);
+                return !remove;
+            });
+
+            s_CompilerEntries = entries;
+            if (enabled)
+            {
+                // 그대로 둔 항목이라도 Clear(경고) · 상한으로 기록에서 빠졌으면 다시 넣는다
+                foreach (var entry in entries)
+                {
+                    if (!inRing.Contains(entry)) PushLocked(entry);
+                }
+            }
+        }
+
+        foreach (var handler in s_HistoryReplaced.Snapshot)
+        {
+            try { handler(); }
+            catch (Exception ex) { ReportSubscriberException(ex); }
+        }
+    }
+#endif
+
+    /// <summary>링에 넣고 개수를 맞춘다 (밀려난 것은 빼고). s_Lock 안에서</summary>
+    private static void PushLocked(LogEntry entry)
+    {
+        var evicted = s_Ring.Push(entry);
+        if (evicted != null) UpdateLogCountsLocked(evicted, -1);
+        UpdateLogCountsLocked(entry, 1);
     }
 
     private static void AddEntry(LogEntry entry, long generation)
@@ -1256,18 +1405,7 @@ public static class HLogCore
             // Clear/Shutdown 이후에 도착한 이전 세대 로그는 기록하지 않는다
             if (generation != Volatile.Read(ref s_LogGeneration)) return;
 
-            if (s_RingCount == s_Ring.Length)
-            {
-                UpdateLogCountsLocked(s_Ring[s_RingHead], -1);
-                s_Ring[s_RingHead] = entry;
-                s_RingHead = (s_RingHead + 1) % s_Ring.Length;
-            }
-            else
-            {
-                s_Ring[(s_RingHead + s_RingCount) % s_Ring.Length] = entry;
-                s_RingCount++;
-            }
-            UpdateLogCountsLocked(entry, 1);
+            PushLocked(entry);
 
             if (!string.IsNullOrEmpty(entry.Tag) && s_KnownTags.Add(entry.Tag))
             {
@@ -1289,9 +1427,7 @@ public static class HLogCore
 
     private static void ClearRingLocked()
     {
-        Array.Clear(s_Ring, 0, s_Ring.Length);
-        s_RingHead = 0;
-        s_RingCount = 0;
+        s_Ring.Clear();
         s_InfoCount = 0;
         s_WarningCount = 0;
         s_ErrorCount = 0;
@@ -1303,23 +1439,14 @@ public static class HLogCore
     {
         lock (s_Lock)
         {
-            if (capacity == s_Ring.Length) return;
+            if (capacity == s_Ring.Capacity) return;
 
-            int keep = Math.Min(s_RingCount, capacity);
-            int drop = s_RingCount - keep;
-            var next = new LogEntry[capacity];
+            int drop = Math.Max(0, s_Ring.Count - capacity);
             for (int i = 0; i < drop; i++)
             {
-                UpdateLogCountsLocked(s_Ring[(s_RingHead + i) % s_Ring.Length], -1);
+                UpdateLogCountsLocked(s_Ring[i], -1);
             }
-            for (int i = 0; i < keep; i++)
-            {
-                next[i] = s_Ring[(s_RingHead + drop + i) % s_Ring.Length];
-            }
-
-            s_Ring = next;
-            s_RingHead = 0;
-            s_RingCount = keep;
+            s_Ring.Resize(capacity);
             Volatile.Write(ref s_Capacity, capacity);
         }
     }

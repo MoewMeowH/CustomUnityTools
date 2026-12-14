@@ -273,6 +273,7 @@ namespace InGameConsoleSystem.Editor
 
             HLogCore.OnLogAdded += OnLogAdded;
             HLogCore.OnLogsCleared += OnLogsCleared;
+            HLogCore.OnHistoryReplaced += OnHistoryReplaced;
             HLogCore.OnWatchUpdated += OnWatchUpdated;
             HLogCore.OnWatchRemoved += OnWatchRemoved;
             HLogCore.OnTagDiscovered += OnTagDiscovered;
@@ -290,6 +291,7 @@ namespace InGameConsoleSystem.Editor
 
             HLogCore.OnLogAdded -= OnLogAdded;
             HLogCore.OnLogsCleared -= OnLogsCleared;
+            HLogCore.OnHistoryReplaced -= OnHistoryReplaced;
             HLogCore.OnWatchUpdated -= OnWatchUpdated;
             HLogCore.OnWatchRemoved -= OnWatchRemoved;
             HLogCore.OnTagDiscovered -= OnTagDiscovered;
@@ -346,10 +348,19 @@ namespace InGameConsoleSystem.Editor
                 selectedEntries.Remove(result.Evicted);
                 if (ReferenceEquals(selectionAnchor, result.Evicted)) selectionAnchor = null;
             }
-            if (result.RemovedFromVisibleFront > 0 && !isStickToBottom)
+            if (result.RemovedVisibleIndex >= 0 && !isStickToBottom && result.RemovedVisibleIndex * LogRowHeight < logScroll.y)
             {
-                logScroll.y = Mathf.Max(0f, logScroll.y - result.RemovedFromVisibleFront * LogRowHeight);
+                logScroll.y = Mathf.Max(0f, logScroll.y - LogRowHeight);
             }
+        }
+
+        // 컴파일 메시지를 바꿔 끼움 → 기록으로 다시 채운다 (보던 위치 · 선택은 그대로, 빠진 항목은 다시 채울 때 선택에서 빠짐)
+        private void OnHistoryReplaced()
+        {
+            pendingAdds.Clear();
+            isTagBarDirty = true;
+            isDirty = true;
+            Repaint();
         }
 
         private void OnLogsCleared()
