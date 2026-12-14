@@ -485,6 +485,7 @@ namespace InGameConsoleSystem.Editor
             AppendForward(sb, "public static void Unwatch(string key) => Channel.Unwatch(key);");
             AppendForward(sb, "public static void BreakIf(bool condition, object message, UnityEngine.Object context = null) => Channel.BreakIf(condition, message, context);");
             AppendForward(sb, "public static void Assert(bool condition, object message, UnityEngine.Object context = null) => Channel.Assert(condition, message, context);");
+            AppendForward(sb, "public static void AssertBreak(bool condition, object message, UnityEngine.Object context = null) => Channel.AssertBreak(condition, message, context);");
             AppendForward(sb, "public static void ReportIf(bool condition, string reason, params (string Key, object Value)[] extraVariables) => Channel.ReportIf(condition, reason, extraVariables);");
             AppendForward(sb, "public static void BreakWhen(string key, Func<bool> condition, object message, UnityEngine.Object owner = null, bool once = true) => Channel.BreakWhen(key, condition, message, owner, once);");
             AppendForward(sb, "public static void ReportWhen(string key, Func<bool> condition, string reason, UnityEngine.Object owner = null, bool once = true) => Channel.ReportWhen(key, condition, reason, owner, once);");

@@ -1,6 +1,7 @@
 using InGameConsoleSystem.Editor;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace InGameConsoleSystem.Tests
 {
@@ -123,6 +124,55 @@ namespace InGameConsoleSystem.Tests
             StringAssert.DoesNotContain("Func<object>", code);
             StringAssert.Contains("Watch<T>(string key, Func<T> getter", code);
         }
+
+        [Test]
+        public void GenerateCode_ForwardsAssertAndAssertBreak()
+        {
+            string code = LogChannelGeneratorWindow.GenerateCode(settings);
+            StringAssert.Contains("=> Channel.Assert(condition, message, context);", code);
+            StringAssert.Contains("public static void AssertBreak(bool condition, object message, UnityEngine.Object context = null) => Channel.AssertBreak(condition, message, context);", code);
+        }
+
+#if USE_HLOG
+        private static int CountInHistory(string text)
+        {
+            int n = 0;
+            foreach (var entry in HLogCore.History) if (entry.RawMessage.Contains(text)) n++;
+            return n;
+        }
+
+        [Test]
+        public void ChannelAssert_FalseLogsAssertOnly_TrueOrDisabledChannelLogsNothing()
+        {
+            // 멈추지 않는 Assert: 거짓이면 Assert 종류 로그 한 줄 (일시정지는 AssertBreak)
+            const string text = "HLogFindingsTests assert";
+            var channel = HLogCore.GetChannel("Test_FindingsAssert");
+            bool wasRunning = HLogCore.IsInitialized;
+            bool wasEnabled = HLogCore.IsLogEnabled;
+            HLogCore.Initialize();
+            HLogCore.IsLogEnabled = true;
+            try
+            {
+                LogAssert.Expect(LogType.Assert, new System.Text.RegularExpressions.Regex(System.Text.RegularExpressions.Regex.Escape("[Assertion Failed] " + text + " 1")));
+                channel.Assert(false, text + " 1");
+                channel.Assert(true, text + " 2");
+                channel.Enabled = false;
+                channel.Assert(false, text + " 3");
+
+                Assert.AreEqual(1, CountInHistory(text));
+                foreach (var entry in HLogCore.History)
+                {
+                    if (entry.RawMessage.Contains(text)) Assert.AreEqual(LogType.Assert, entry.LogType);
+                }
+            }
+            finally
+            {
+                channel.Enabled = true;
+                HLogCore.IsLogEnabled = wasEnabled;
+                if (!wasRunning) HLogCore.Shutdown();
+            }
+        }
+#endif
 
         [Test]
         public void ValidateChannels_SystemName_IsAllowedNow()

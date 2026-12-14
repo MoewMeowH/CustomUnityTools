@@ -221,11 +221,27 @@ public class LogChannel
     }
 
     /// <summary>
-    /// 조건이 거짓일 경우 Assertion 실패 로그를 출력하고 유니티 에디터를 일시 정지(Pause)합니다. (에디터에서만 동작)
+    /// 조건이 거짓일 경우 Assertion 실패 로그(Assert 종류)를 출력합니다. 멈추지 않습니다 (에디터 · 개발 빌드).
+    /// 에디터를 일시정지하려면 <see cref="AssertBreak"/>를 씁니다.
     /// </summary>
     [Conditional("USE_HLOG")]
     [HideInCallstack]
     public void Assert(bool condition, object message, UnityEngine.Object context = null)
+    {
+#if USE_HLOG
+        if (!condition && IsActive)
+        {
+            LogTagged(LogType.Assert, $"[Assertion Failed] {message}", context);
+        }
+#endif
+    }
+
+    /// <summary>
+    /// 조건이 거짓일 경우 Assertion 실패 로그를 출력하고 유니티 에디터를 일시 정지(Pause)합니다. (에디터에서만 동작)
+    /// </summary>
+    [Conditional("USE_HLOG")]
+    [HideInCallstack]
+    public void AssertBreak(bool condition, object message, UnityEngine.Object context = null)
     {
 #if USE_HLOG && UNITY_EDITOR
         if (!condition && IsActive)

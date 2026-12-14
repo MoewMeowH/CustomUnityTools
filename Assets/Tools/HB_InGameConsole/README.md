@@ -190,7 +190,7 @@ Scripting Define Symbol은 플랫폼 단위라 Development/Release를 구분하�
 채널의 모든 로그 · Watch · 진단 메서드에 `[Conditional("USE_HLOG")]`가 붙어 있습니다.
 심볼이 없으면 IL 호출 자체가 제로 오버헤드로 스트리핑됩니다 ([동작 조건](#동작-조건-use_hlog-심볼)).
 
-대상 메서드: `Log`, `Warning`, `Error`, `Exception`, `Watch`, `Unwatch`, `BreakIf`, `Assert`, `ReportIf`, `BreakWhen`, `ReportWhen`
+대상 메서드: `Log`, `Warning`, `Error`, `Exception`, `Watch`, `Unwatch`, `BreakIf`, `Assert`, `AssertBreak`, `ReportIf`, `BreakWhen`, `ReportWhen`
 
 ### 3. 에디터 & 인게임 실시간 로그 On/Off
 
@@ -199,7 +199,7 @@ Scripting Define Symbol은 플랫폼 단위라 Development/Release를 구분하�
   - 칩은 실제 채널(생성 코드 · 생성기 설정 · `HLog.Get` · `new LogChannel`)만 보입니다.
   - `Debug.Log("#Foo# …")`처럼 로그에서 생긴 태그는 채널이 아니라 칩이 없습니다 (로그 필터 태그 바에는 보임).
 - **채널을 끄면 그 채널은 전부 멈춥니다.**
-  - 로그뿐 아니라 `BreakIf` · `Assert` · `ReportIf`의 일시정지 · 리포트, `BreakWhen` · `ReportWhen`의 발동도 하지 않습니다.
+  - 로그뿐 아니라 `BreakIf` · `AssertBreak` · `ReportIf`의 일시정지 · 리포트, `BreakWhen` · `ReportWhen`의 발동도 하지 않습니다.
   - 조건 평가는 계속하므로 다시 켜면 다음 거짓→참에서 발동합니다 (꺼져 있는 동안은 횟수 · `once`에 세지 않음).
   - `HLog.IsLogEnabled`를 끈 경우도 같습니다.
 - 마스터 로그(`HLog.IsLogEnabled`)를 끄면 채널 로그는 출력되지 않습니다.
@@ -255,7 +255,7 @@ Scripting Define Symbol은 플랫폼 단위라 Development/Release를 구분하�
 **스냅샷 리포트 (`ReportIf` 및 트리거 자동 덤프)**
 
 문제가 생기면 전체 Watch 변수 목록과 콜스택, 프레임 정보를 프로젝트 루트의 `Reports/` 폴더에 텍스트 파일로 자동 덤프합니다.
-`BreakIf` · `Assert` · `ReportIf`는 에디터에서만 동작합니다.
+`BreakIf` · `AssertBreak` · `ReportIf`는 에디터에서만 동작합니다.
 
 | 출처 | 파일 이름 | 내용 |
 |---|---|---|
@@ -321,7 +321,9 @@ HLog.Common.ReportIf(currentHp <= 0 && isInvincible, "무적 상태 사망 버�
 );
 ```
 
-`Assert(condition, message)`: 조건이 거짓이면 Assert 로그(`[Assertion Failed]`)를 남기고 에디터를 일시정지합니다.
+- `Assert(condition, message)`: 조건이 거짓이면 Assert 로그(`[Assertion Failed]`)만 남깁니다. 멈추지 않고, 에디터와 개발 빌드(`USE_HLOG`) 모두에서 동작합니다.
+- `AssertBreak(condition, message)`: 조건이 거짓이면 같은 로그를 남기고 에디터를 일시정지합니다 (에디터에서만).
+- 1.7.0까지의 `Assert`는 지금의 `AssertBreak`입니다. 생성한 채널 파일(`LogChannels.cs` 등)은 Generator 창에서 다시 생성해야 `HLog.{채널}.AssertBreak`가 생깁니다.
 
 ### 4. 등록형 조건 감시 (BreakWhen / ReportWhen)
 
@@ -364,7 +366,7 @@ private void Start()
 | API | 설명 |
 |---|---|
 | `HLog.{채널}.Log/Warning/Error/Exception` | 채널 로그. |
-| `HLog.{채널}.Watch/Unwatch/BreakIf/Assert/ReportIf/BreakWhen/ReportWhen` | 채널 Watch · 진단 (위 예제). |
+| `HLog.{채널}.Watch/Unwatch/BreakIf/Assert/AssertBreak/ReportIf/BreakWhen/ReportWhen` | 채널 Watch · 진단 (위 예제). |
 | `HLog.{채널}.Channel` | 그 채널의 `LogChannel` 인스턴스 (`Enabled` · `FilterLevel` 조작). |
 | `HLog.Get(name)` · `HLog.Channel(name)` | 이름으로 채널 가져오기 (없으면 만듦, 빈 이름은 `Common`). |
 | `HLog.Watch` · `HLog.Unwatch` · `HLog.Clear()` · `HLog.IsLogEnabled` | 채널 없는 Watch, 기록 비우기, 마스터 로그 On/Off. |

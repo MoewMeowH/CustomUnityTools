@@ -83,6 +83,10 @@ public static partial class HLog
 
         [Conditional(Cond)]
         [HideInCallstack]
+        public static void AssertBreak(bool condition, object message, UnityEngine.Object context = null) => Channel.AssertBreak(condition, message, context);
+
+        [Conditional(Cond)]
+        [HideInCallstack]
         public static void ReportIf(bool condition, string reason, params (string Key, object Value)[] extraVariables) => Channel.ReportIf(condition, reason, extraVariables);
 
         [Conditional(Cond)]
