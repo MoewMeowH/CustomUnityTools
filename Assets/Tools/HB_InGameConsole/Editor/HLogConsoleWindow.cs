@@ -450,7 +450,11 @@ namespace InGameConsoleSystem.Editor
                 isFilterDirty = false;
             }
 
-            if (currentTab == ConsoleTab.Logs) HandleSelectionCommands();
+            if (currentTab == ConsoleTab.Logs)
+            {
+                HandleSelectionCommands();
+                HandleArrowKeys();
+            }
 
             DrawMainToolbar();
 #if !USE_HLOG
@@ -560,6 +564,30 @@ namespace InGameConsoleSystem.Editor
                 }
                 e.Use();
             }
+        }
+
+        /// <summary>↑/↓: 상세 패널 줄에서 위 · 아래 줄을 고른다 (Shift면 기준 줄부터 범위). 고른 줄이 없으면 아무것도 안 한다.</summary>
+        private void HandleArrowKeys()
+        {
+            var e = Event.current;
+            if (e.type != EventType.KeyDown || (e.keyCode != KeyCode.UpArrow && e.keyCode != KeyCode.DownArrow)) return;
+            // 검색창 · 상세 패널 텍스트에 포커스가 있으면 그쪽 커서 이동을 그대로 둔다
+            if (GUIUtility.keyboardControl != 0) return;
+            if (selectedEntry == null || !selectedEntries.Contains(selectedEntry)) return;
+
+            int next = HLogConsoleSelection.Step(filteredLogs, selectedEntry, e.keyCode == KeyCode.UpArrow ? -1 : 1);
+            if (next < 0) return;
+            OnRowClicked(filteredLogs[next], next, range: e.shift, toggle: false);
+            ScrollRowIntoView(next);
+            e.Use();
+            Repaint();
+        }
+
+        private void ScrollRowIntoView(int index)
+        {
+            float top = index * LogRowHeight;
+            if (top < logScroll.y) logScroll.y = top;
+            else if (top + LogRowHeight > logScroll.y + logViewHeight) logScroll.y = top + LogRowHeight - logViewHeight;
         }
 
         private void CopySelection(bool withStack)

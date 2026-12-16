@@ -104,6 +104,22 @@ namespace InGameConsoleSystem.Tests
             CollectionAssert.AreEquivalent(new[] { visible[2] }, selected);
         }
 
+        [TestCase(1, -1, 0)]
+        [TestCase(1, 1, 2)]
+        [TestCase(0, -1, 0)]
+        [TestCase(2, 1, 2)]
+        public void Step_MovesAndStopsAtEnds(int cursor, int delta, int expected)
+        {
+            var visible = Entries(3);
+            Assert.AreEqual(expected, HLogConsoleSelection.Step(visible, visible[cursor], delta));
+        }
+
+        [Test]
+        public void Step_CursorNotVisible_ReturnsMinusOne()
+        {
+            Assert.AreEqual(-1, HLogConsoleSelection.Step(Entries(3), Entries(1)[0], 1));
+        }
+
         [Test]
         public void Format_OneLinePerEntry()
         {

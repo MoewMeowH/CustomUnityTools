@@ -42,6 +42,20 @@ namespace InGameConsoleSystem.Editor
             return found;
         }
 
+        /// <summary>방향키: 보이는 목록에서 cursor 줄부터 delta만큼 옮긴 위치 (끝에서 멈춤). cursor가 목록에 없으면 -1.</summary>
+        public static int Step(IReadOnlyList<HLogCore.LogEntry> visible, HLogCore.LogEntry cursor, int delta)
+        {
+            for (int i = 0; i < visible.Count; i++)
+            {
+                if (!ReferenceEquals(visible[i], cursor)) continue;
+                int next = i + delta;
+                if (next < 0) return 0;
+                if (next >= visible.Count) return visible.Count - 1;
+                return next;
+            }
+            return -1;
+        }
+
         /// <summary>
         /// 한 줄에 하나: "HH:mm:ss [Type] [Tag] 메시지" — 메시지 안의 줄바꿈은 목록 화면처럼 공백으로 바꾼다.
         /// withStack이면 메시지 원문과 스택을 붙이고 항목 사이를 빈 줄로 나눈다.
