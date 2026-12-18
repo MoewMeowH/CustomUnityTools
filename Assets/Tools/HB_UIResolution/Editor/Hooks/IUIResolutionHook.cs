@@ -7,10 +7,10 @@ namespace HB.UIResolution.Editor
     /// <summary>찍을 UI 하나. 팝업 위 팝업이면 <see cref="OpenChain"/>에 여는 순서대로 적는다.</summary>
     public sealed class UiTarget
     {
-        /// <summary>결과 · 무시 규칙 · 이어 하기의 키. 실행마다 같아야 한다 (예: EUIID 이름).</summary>
+        /// <summary>결과 · 무시 규칙 · 이어 하기의 키. 실행마다 같아야 한다 (예: UI ID enum 이름).</summary>
         public string Id { get; }
         public string DisplayName { get; }
-        /// <summary>여는 순서 (회사 훅이 해석한다). 비어 있으면 <see cref="Id"/> 하나.</summary>
+        /// <summary>여는 순서 (프로젝트 훅이 해석한다). 비어 있으면 <see cref="Id"/> 하나.</summary>
         public IReadOnlyList<string> OpenChain { get; }
         /// <summary>테스트 계정에 채워 둘 데이터 메모 (예: "우편 3개 이상, 첨부 포함"). 결과에 그대로 남는다.</summary>
         public string DataMemo { get; }
@@ -74,7 +74,7 @@ namespace HB.UIResolution.Editor
         void Close(UiTarget target, object handle);
 
         /// <summary>
-        /// 열린 UI · 팝업을 모두 닫고 기본 화면으로 되돌린다 (예: ReleaseAll). 실패 뒤 다음 항목이 오염되지 않게 부른다.
+        /// 열린 UI · 팝업을 모두 닫고 기본 화면으로 되돌린다 (예: UI 매니저의 모두 닫기). 실패 뒤 다음 항목이 오염되지 않게 부른다.
         /// false를 돌려주거나 예외가 나면 실행을 멈춘다.
         /// </summary>
         bool ResetToBaseState();
@@ -113,7 +113,7 @@ namespace HB.UIResolution.Editor
         bool TryPrepareStartState(out string error);
     }
 
-    /// <summary>Game 뷰 드라이버에서 회사 SafeArea 래퍼에 값을 넣는 자리. 2a는 부르지 않는다 (Game 뷰 safe area는 '모름').</summary>
+    /// <summary>Game 뷰 드라이버에서 프로젝트 SafeArea 래퍼에 값을 넣는 자리. 2a는 부르지 않는다 (Game 뷰 safe area는 '모름').</summary>
     public interface IUIResolutionSafeAreaHook
     {
         void ApplySimulatedSafeArea(Rect safeArea);

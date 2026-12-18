@@ -805,7 +805,7 @@ namespace HB.UIResolution.Editor
             m_OpenHandle = null;
         }
 
-        /// <summary>회사 ResetToBaseState 뒤 남은 루트가 없어야 계속한다.</summary>
+        /// <summary>훅의 ResetToBaseState 뒤 남은 루트가 없어야 계속한다.</summary>
         private bool Recover(out string why)
         {
             why = null;

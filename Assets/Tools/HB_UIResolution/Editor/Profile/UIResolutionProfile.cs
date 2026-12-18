@@ -6,7 +6,7 @@ namespace HB.UIResolution.Editor
 {
     /// <summary>
     /// 찍을 화면(프리셋) · 전환 쌍 · 언어별 선택 · 무시 규칙 · 대기 시간. 프로젝트 Assets 아래에 두고 git에 커밋한다.
-    /// 회사 CanvasScaler(720×1280, Match 0) 기준으로는 폭이 늘 720 단위라 캔버스 높이(= 720 × 높이 ÷ 폭)가 프리셋을 가르는 값이다.
+    /// CanvasScaler가 Scale With Screen Size · Match 0(폭 기준)이면 캔버스 폭이 늘 기준 폭이라 캔버스 높이(= 기준 폭 × 높이 ÷ 폭)가 프리셋을 가르는 값이다.
     /// </summary>
     [CreateAssetMenu(menuName = "HB/UI Resolution Profile", fileName = "UIResolutionProfile")]
     public sealed class UIResolutionProfile : ScriptableObject

@@ -5,7 +5,7 @@ using UnityEngine;
 using UnityEngine.UI;
 
 /// <summary>
-/// 훅 예시 — 실제 프로젝트에서는 TryOpen에서 UI 매니저(예: EUIID → UITable Open)를 부르고, ResetToBaseState에서 ReleaseAll 계열을 부른다.
+/// 훅 예시 — 실제 프로젝트에서는 TryOpen에서 UI 매니저(예: UI ID enum으로 Open)를 부르고, ResetToBaseState에서 UI 매니저의 모두 닫기를 부른다.
 /// 이 예시는 코드로 캔버스를 만들어 열고 닫는다. 프로젝트 Editor 폴더(Assembly-CSharp-Editor)에 둔다.
 /// </summary>
 public sealed class ExampleUIResolutionHook : IUIResolutionHook
@@ -127,7 +127,7 @@ public sealed class ExampleUIResolutionHook : IUIResolutionHook
         return (RectTransform)canvasGo.transform;
     }
 
-    // 회사 코드처럼 열 때 한 번만 Screen.safeArea를 읽는다 (열린 채 화면이 바뀌면 그대로 남는다).
+    // 흔한 구현처럼 열 때 한 번만 Screen.safeArea를 읽는다 (열린 채 화면이 바뀌면 그대로 남는다).
     private static void ApplySafeAreaOnce(RectTransform rt)
     {
         Rect sa = Screen.safeArea;

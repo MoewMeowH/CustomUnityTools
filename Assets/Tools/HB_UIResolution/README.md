@@ -16,7 +16,7 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_UIResolut
 ## 쓰는 법
 
 1. **훅 구현** — 프로젝트 Editor 폴더(Assembly-CSharp-Editor)에 `IUIResolutionHook`을 구현합니다. 예시는 Package Manager의 Samples → *Example Hook*.
-   - 필수: `GetTargets` (찍을 UI 목록) · `TryOpen` · `Close` · `ResetToBaseState` (모두 닫고 기본 화면으로 — 예: ReleaseAll)
+   - 필수: `GetTargets` (찍을 UI 목록) · `TryOpen` · `Close` · `ResetToBaseState` (모두 닫고 기본 화면으로 — 예: UI 매니저의 모두 닫기)
    - 선택: `IsReady` (오픈 연출 · 늦은 로딩) · `IsSessionHealthy` · 언어 (`GetLocales` · `GetCurrentLocale` · `TrySetLocale`) · `ResolveElementKey` (목록 항목의 안정 키) · `CollectOpenRoots`
    - 데이터가 없어 빈 화면이면 `UiOpenResult.NoData(...)`를 돌려주세요 — 캡처하지 않고 "데이터 없음"으로 남습니다.
 2. **기기 데이터** — 찍을 기기의 `.device` 파일을 프로젝트 Assets 아래에 둡니다 (Device Simulator 형식, 폴더블은 화면 2개). 예시 하나(`HB Sample Foldable.device` — Android 폴더블 에뮬레이터 값)가 같은 Sample에 들어 있습니다. 실제 기종 값은 Unity `com.unity.device-simulator.devices` 패키지나 adb(`dumpsys display`)로 만듭니다.
