@@ -72,3 +72,5 @@ ProjectSettings/TimelineSettings.asset
 /docs/
 # push_guard 개인 값 (훅 H2, 이 PC에만)
 /.claude/push_guard.local.txt
+# 지휘자 실수 목록 (작업 환경 이야기가 들어가 로컬에만)
+/MISTAKES.md
