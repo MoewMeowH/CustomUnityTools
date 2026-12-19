@@ -50,6 +50,7 @@ namespace HB.CustomBuild.Editor
         private string m_JenkinsProjectDir = string.Empty;   // 빌드 PC의 경로 (Jenkinsfile에 상수로 들어감)
         private string m_JenkinsBranch = string.Empty;       // Jenkins BRANCH 기본값 (비우면 현재 브랜치)
         private string m_JenkinsAgentLabel = string.Empty;   // 비우면 agent any
+        private bool m_JenkinsExcludeSymbols = true;         // 아카이브에서 Android 크래시 심볼 폴더 빼기 (빌드당 수십 MB · Full이면 수백 MB, Drive · 공유 폴더에 따로 보관할 때)
 
         // 로컬 빌드 전 git 작업 폴더 정리. 프로필에 저장하지 않고(다른 사람 · PC로 옮겨 가지 않게) 정리를 한 번 하면 둘 다 끈다
         private bool m_LocalGitClean;
@@ -1224,7 +1225,10 @@ namespace HB.CustomBuild.Editor
             EditorGUILayout.PropertyField(Prop(nameof(HBBuildProfile.CleanBuild)), new GUIContent("Clean Build Cache"));
 
             if (Platform == ESelfBuildPlatform.Android)
+            {
                 EditorGUILayout.PropertyField(Prop(nameof(HBBuildProfile.IsAab)), new GUIContent("Build Android App Bundle (.aab)"));
+                EditorGUILayout.PropertyField(Prop(nameof(HBBuildProfile.AndroidSymbolLevel)), new GUIContent("Crash Symbols", "symbols.zip을 BuildOutput/Android/Symbols/<산출물 이름>/에 모은다. SymbolTable은 함수 이름, Full은 파일:줄까지 (크기가 훨씬 큼)"));
+            }
             else if (Platform == ESelfBuildPlatform.PC)
                 EditorGUILayout.PropertyField(Prop(nameof(HBBuildProfile.ZipPackage)), new GUIContent("Zip Package Output (.zip)"));
 
@@ -1347,6 +1351,8 @@ namespace HB.CustomBuild.Editor
                     m_JenkinsBranch = EditorGUILayout.TextField(new GUIContent("기본 브랜치", "Jenkins BRANCH 기본값. 비우면 작업 폴더의 현재 브랜치를 씁니다."), m_JenkinsBranch);
                     m_JenkinsAgentLabel = EditorGUILayout.TextField(new GUIContent("에이전트 라벨", "그 폴더가 있는 빌드 PC의 Jenkins 노드 라벨. 비우면 agent any (노드가 하나일 때만)."), m_JenkinsAgentLabel);
                 }
+
+                m_JenkinsExcludeSymbols = EditorGUILayout.ToggleLeft(new GUIContent("아카이브에서 크래시 심볼 폴더 빼기 (BuildOutput/*/Symbols/)", "Android 크래시 심볼은 빌드마다 수십 MB(Full이면 수백 MB)입니다. Google Drive · 공유 폴더에 따로 보관하면 켜 두세요."), m_JenkinsExcludeSymbols);
 
                 EditorGUILayout.Space(4);
 
@@ -1926,17 +1932,18 @@ namespace HB.CustomBuild.Editor
             sb.AppendLine();
             sb.AppendLine("        stage('Archive Artifacts') {");
             sb.AppendLine("            steps {");
+            string archiveExcludes = m_JenkinsExcludeSymbols ? $", excludes: 'BuildOutput/*/{SymbolsKeys.SYMBOLS_DIR}/**'" : string.Empty;
             if (localFolder)
             {
                 // 산출물 옆에 빌드한 커밋을 남긴다 (Update Source 단계가 env에 넣은 값)
                 sb.AppendLine("                dir(env.PROJECT_PATH) {");
                 sb.AppendLine("                    writeFile file: 'BuildOutput/BUILD_COMMIT.txt', text: \"commit=${env.HB_GIT_COMMIT}\\nref=${env.HB_GIT_REF}\\n\"");
-                sb.AppendLine("                    archiveArtifacts artifacts: 'BuildOutput/**', allowEmptyArchive: true");
+                sb.AppendLine($"                    archiveArtifacts artifacts: 'BuildOutput/**'{archiveExcludes}, allowEmptyArchive: true");
                 sb.AppendLine("                }");
             }
             else
             {
-                sb.AppendLine("                archiveArtifacts artifacts: 'BuildOutput/**', allowEmptyArchive: true");
+                sb.AppendLine($"                archiveArtifacts artifacts: 'BuildOutput/**'{archiveExcludes}, allowEmptyArchive: true");
             }
             sb.AppendLine("            }");
             sb.AppendLine("        }");

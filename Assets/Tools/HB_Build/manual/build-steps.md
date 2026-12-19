@@ -23,8 +23,12 @@ ID는 모두 `HB.CustomBuild.Editor.` 뒤에 아래 이름이 붙습니다.
 | `PreBuildStep_AndroidSettings` | 30 | Android | 버전 · versionCode 등 (아래 설명) |
 | `PreBuildStep_WindowsSettings` | 30 | Windows | 버전, Development · Deep Profiling · Autoconnect Profiler |
 | `PreBuildStep_IOSSettings` | 30 | iOS | 버전 · buildNumber, 서명([iOS 서명](ios.md#ios-서명)), Development · Deep Profiling · Autoconnect Profiler |
+| `PreBuildStep_AndroidSymbols` | 31 | Android | 크래시 심볼 생성 (수준은 프로필 `Crash Symbols`, 형식에 Zip 추가), 빌드 끝에 되돌림 ([크래시 심볼](symbols.md)) |
 | `BuildStep_XcodeSettings` | 40 | iOS (XcodeSettings 없으면 건너뜀) | Xcode 설정 검사 · 적용 (아래 설명) |
 | `PostBuildStep_ZipArchive` | 100 | Windows + `ZipPackage` | 빌드 폴더를 `<출력경로>/<이름>.zip`으로 압축합니다 (아래 설명) |
+| `PostBuildStep_CollectSymbols` | 110 | Android | symbols.zip · `manifest.json`을 `Symbols/<산출물 이름>/`에 모읍니다 ([크래시 심볼](symbols.md)) |
+| `PostBuildStep_SymbolsCopyToFolder` | 120 | Android + `HB.Symbols.CopyTo` | 심볼 폴더를 공유 폴더 등으로 복사합니다 |
+| `PostBuildStep_SymbolsUploadGDrive` | 130 | Android + `HB.Symbols.GDriveFolderId` | 심볼 폴더를 Google Drive 공유 드라이브에 올립니다 |
 
 - `PreBuildStep_PlayerSettings`
   - Player Log는 Development Build 여부를 따릅니다. Android에서 Development Build를 끄면(보통 LIVE) logcat에 스크립트 로그가 Error · Exception까지 나오지 않습니다 (엔진 시작 정보만).
@@ -110,7 +114,7 @@ public class PreBuildStep_BuiltInTable : IPreBuildStep
 
 - `SetCustomData` · `GetCustomData<T>`로 주고받습니다.
 - 프로필의 `CustomEntries`가 여기에 들어갑니다 (모든 빌드가 프로필 빌드라 항상 들어감).
-- HB_Build가 쓰는 키: `SceneDefine` · `ProjectDefine` · `ProvisionUUID` · `ProvisionType` · `XcodeSettings` · `XcodeSettings.Snapshot`
+- HB_Build가 쓰는 키: `SceneDefine` · `ProjectDefine` · `ProvisionUUID` · `ProvisionType` · `XcodeSettings` · `XcodeSettings.Snapshot` · `HB.Symbols.Folder`
   - 프로필의 `CustomEntries`가 이 키를 쓰면 빌드가 실패합니다.
 
 ### 스텝 ID

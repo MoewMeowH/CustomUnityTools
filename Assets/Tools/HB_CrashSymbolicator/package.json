@@ -1,0 +1,20 @@
+{
+  "name": "com.hb.crashsymbolicator",
+  "version": "1.0.0",
+  "displayName": "HB_CrashSymbolicator",
+  "description": "Symbolicate Android native crash stack traces (logcat, tombstone, Play Console) with archived symbols.zip found by BuildId and the NDK llvm-symbolizer.",
+  "unity": "6000.3",
+  "dependencies": {},
+  "keywords": [
+    "android",
+    "crash",
+    "symbols",
+    "symbolicate",
+    "il2cpp",
+    "editor"
+  ],
+  "author": {
+    "name": "HoBeenH",
+    "email": "whdmstlsk@gmail.com"
+  }
+}

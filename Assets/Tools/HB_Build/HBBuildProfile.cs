@@ -62,6 +62,9 @@ namespace HB.CustomBuild.Editor
         [Tooltip("Android 전용: App Bundle(.aab) 빌드 여부 (false 시 .apk)")]
         [SerializeField] public bool IsAab = false;
 
+        [Tooltip("Android 전용: 크래시 심볼 수준. 빌드마다 symbols.zip을 BuildOutput/Android/Symbols/<산출물 이름>/에 모은다. SymbolTable은 함수 이름, Full은 파일:줄까지 (크기가 훨씬 큼)")]
+        [SerializeField] public EAndroidSymbolLevel AndroidSymbolLevel = EAndroidSymbolLevel.SymbolTable;
+
         [Tooltip("PC 전용: 빌드 결과물 ZIP 압축 여부")]
         [SerializeField] public bool ZipPackage = false;
 
@@ -93,6 +96,7 @@ namespace HB.CustomBuild.Editor
         {
             "SceneDefine", "ProjectDefine", "ProvisionUUID", "ProvisionType",
             BuildStep_XcodeSettings.CUSTOM_DATA_KEY, BuildStep_XcodeSettings.SNAPSHOT_KEY,
+            SymbolsKeys.FOLDER,
         });
 
         [Serializable]
@@ -157,6 +161,7 @@ namespace HB.CustomBuild.Editor
                 IsDeepProfile = DeepProfile,
                 IsCleanBuild = CleanBuild,
                 IsAab = IsAab,
+                AndroidSymbolLevel = AndroidSymbolLevel,
                 ZipPackage = ZipPackage,
                 AutoConnectProfiler = AutoConnectProfiler,
                 Scenes = sceneList

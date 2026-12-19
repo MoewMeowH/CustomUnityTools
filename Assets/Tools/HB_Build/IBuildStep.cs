@@ -23,6 +23,8 @@ namespace HB.CustomBuild.Editor
         public bool IsCleanBuild { get; set; }
         public bool IsAab { get; set; }
         public bool ZipPackage { get; set; }
+        /// <summary> Android 크래시 심볼 수준 (PreBuildStep_AndroidSymbols). 프로필 값, 코드로 만든 컨텍스트는 프로젝트 설정 그대로 </summary>
+        public EAndroidSymbolLevel AndroidSymbolLevel { get; set; } = EAndroidSymbolLevel.ProjectSetting;
         /// <summary> Development Build면 플레이어가 에디터 Profiler에 자동 연결 </summary>
         public bool AutoConnectProfiler { get; set; }
         /// <summary> 출력 폴더 BuildOutput/&lt;Target&gt; (프로젝트 루트 기준). 로컬 · Jenkins 모두 같고 바꿀 수 없다 </summary>

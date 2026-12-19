@@ -12,6 +12,7 @@ Unity 멀티 플랫폼 커스텀 빌드 매니저와 Jenkins CI/CD 파이프라�
 | 빌드 뒤 설정 복원, 경고 파일, 산출물 이름, 빌드 전 git 정리 | [빌드 동작](manual/build-behavior.md) |
 | Jenkinsfile 생성 (SCM · 빌드 PC 로컬 폴더) | [Jenkins](manual/jenkins.md) |
 | iOS 서명과 Xcode 프로젝트 설정을 에셋으로 관리 | [iOS 서명 · Xcode 설정](manual/ios.md) |
+| Android 크래시 심볼(symbols.zip)을 빌드마다 모으고 공유 폴더 · Google Drive에 보관 | [크래시 심볼](manual/symbols.md) |
 
 ---
 

@@ -6,7 +6,7 @@
 빌드는 [CLI 빌드](cli.md)와 같은 `-executeMethod HB.CustomBuild.Editor.ProjectBuild.JenkinsBuild` 배치로 돕니다.
 
 - 생성하면 클립보드에 복사하고, 프로젝트 루트에 `Jenkinsfile`로 저장할지 묻습니다.
-- 단계: `Checkout SCM`(로컬 폴더 모드는 `Update Source (git)`) → `Clean Build Output` → `Unity Build Execution` → `Archive Artifacts`(`BuildOutput/**`)
+- 단계: `Checkout SCM`(로컬 폴더 모드는 `Update Source (git)`) → `Clean Build Output` → `Unity Build Execution` → `Archive Artifacts`(`BuildOutput/**`, 창의 "아카이브에서 크래시 심볼 폴더 빼기"가 켜져 있으면 `BuildOutput/*/Symbols/**` 제외 — [크래시 심볼](symbols.md#jenkins-아카이브))
 - 끝나면 항상 경고 파일을 확인하고 `build.log`를 보관합니다.
 - 생성한 Jenkinsfile은 `skipDefaultCheckout()`로 기본 checkout을 끄고 `Checkout SCM` 단계에서 한 번만 받습니다.
 - 명령줄은 인자 하나마다 줄을 바꿉니다 (값 안의 ` -`는 그대로).

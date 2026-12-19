@@ -17,11 +17,12 @@ AI 에 익숙해지고 익숙해지는 김에 평소 필요하다 느꼈던 툴�
 | [HB_InGameConsole](Assets/Tools/HB_InGameConsole/README.md) | `com.hb.ingameconsole` | 1.3.0 | 런타임 인게임 콘솔과 `HLog` 로깅 · Watch · Report |
 | [HB_Cheat](Assets/Tools/HB_Cheat/README.md) | `com.hb.cheat` | 2.0.1 | 개발 · QA용 치트 패널과 Unity CLI 자동화 |
 | [HB_E2String](Assets/Tools/HB_E2String/README.md) | `com.hb.e2string` | 1.0.0 | 할당 없는 Enum ↔ 문자열 변환 Source Generator |
-| [HB_Build](Assets/Tools/HB_Build/README.md) | `com.hb.custombuild` | 1.0.0 | 멀티 플랫폼 빌드 매니저와 Jenkinsfile 생성기 |
+| [HB_Build](Assets/Tools/HB_Build/README.md) | `com.hb.custombuild` | 1.4.0 | 멀티 플랫폼 빌드 매니저와 Jenkinsfile 생성기 |
 | [HB_TestFrameworkHelper](Assets/Tools/HB_TestFrameworkHelper/README.md) | `com.hb.testframeworkhelper` | 1.0.0 | 인스펙터 슬롯 · 에셋 건강 검사 QA 헬퍼와 테스트 작성 도우미 |
 | [HB_ScreenRecorder](Assets/Tools/HB_ScreenRecorder/README.md) | `com.hb.screenrecorder` | 1.0.0 | GameView 녹화 · 스크린샷과 진단 데이터 덤프 |
 | [HB_FrameInspector](Assets/Tools/HB_FrameInspector/README.md) | `com.hb.frameinspector` | 1.0.0 | 오버드로우 · 프레임 시간 · 패스별 GPU · 렌더 그래프 리포트, 전후 비교 · 회귀 검사, AI용 내보내기 |
 | [HB_PerfTools](Assets/Tools/HB_PerfTools/README.md) | `com.hb.perftools` | 1.1.0 | 실기기 · QA 빌드용 성능 블랙박스 — 60초 링 · 히치 자동 저장 · ATrace 마커 · 비정상 종료 표시 · 뷰어 · adb 가져오기 · HTML / report.md · 메모리 인구 조사 · Android 발열 · 메모리 신호 · PC 원격 명령 · 실시간 감시 |
+| [HB_CrashSymbolicator](Assets/Tools/HB_CrashSymbolicator/README.md) | `com.hb.crashsymbolicator` | 1.0.0 | Android 네이티브 크래시 스택을 BuildId로 찾은 심볼 보관본과 NDK llvm-symbolizer로 풀기 |
 
 도구 이름을 누르면 상세 문서로 갑니다. 도구마다 할 수 있는 일은 [도구별 기능](#도구별-기능)에 있습니다.
 
@@ -42,6 +43,7 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_TestFrame
 https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_ScreenRecorder
 https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_FrameInspector
 https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_PerfTools
+https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_CrashSymbolicator
 ```
 
 - 지원 버전은 **Unity 6.3 (6000.3) 이상**입니다.
@@ -88,6 +90,7 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_PerfTools
 - 빌드 뒤 설정을 복원하고, LIVE 검증 · 경고 파일을 남기고, 빌드 중 바뀐 파일을 보고합니다.
 - 산출물 이름에 커밋 해시와 Jenkins 빌드 번호를 붙여, 이름만으로 어느 빌드인지 찾을 수 있습니다.
 - 로컬 빌드 전에 작업 폴더를 현재 커밋 상태로 되돌리는 옵션이 있습니다 (커밋 안 한 변경 없는 빌드).
+- Android 빌드마다 크래시 심볼(symbols.zip)과 BuildId 목록을 모으고, 공유 폴더 복사 · Google Drive 업로드 · 직접 짠 스텝으로 보관합니다.
 
 ### HB_TestFrameworkHelper
 
@@ -119,6 +122,12 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_PerfTools
 - 씬 전환 뒤 · `Perf.Census(라벨)`로 메모리 인구 조사를 남기고 같은 라벨끼리 늘어난 객체(누수 후보)를 비교합니다. Android에서는 발열 상태 · 발열 여유 · 시스템 메모리 · 배터리를 1초 요약에 같이 기록합니다.
 - 개발 빌드에서는 PC가 adb로 붙어 실행 중에 저장 · 인구 조사 · 메모리 스냅샷을 명령하고, Python 감시 스크립트가 1초 요약을 실시간으로 읽어 메모리 증가 · 과부하 때 자동으로 저장합니다.
 
+### HB_CrashSymbolicator
+
+- logcat · tombstone · Play Console의 네이티브 스택을 붙여 넣으면 크래시 줄의 BuildId로 그 빌드의 심볼 보관본을 찾아 함수 이름 · 파일:줄로 풉니다.
+- 보관본은 HB_Build가 남기는 `manifest.json` + symbols.zip 폴더이고, 공유 폴더 · Drive for desktop 폴더를 검색 폴더로 넣을 수 있습니다.
+- BuildId가 맞는 보관본이 없으면 다른 빌드 심볼로 풀지 않고 없다고 표시합니다.
+
 ---
 
 ## 도구 간 연동
@@ -138,6 +147,7 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_PerfTools
 | HB_PerfTools | `com.hb.ingameconsole` | HLog 경고 · 오류를 성능 세션 이벤트로 남김 (콘솔이 Assets 안이면 `HB_PERF_HAS_HLOG` 함께) |
 | HB_PerfTools | `com.hb.cheat` | 샘플 Import로 치트 `Perf/Save Now` |
 | HB_PerfTools | HB_Build | DEV · QA DefineContainer 항목에 `HB_PERF`를 넣고 LIVE에서 빼기 (LIVE와 같이 켜지면 빌드 때 경고) |
+| HB_CrashSymbolicator | HB_Build | HB_Build가 Android 빌드마다 남기는 심볼 폴더(`manifest.json` 형식)를 읽음 (컴파일 참조 없음) |
 
 Unity CLI 명령을 새로 만들 때는 [CLI 명령 규칙](CLI_COMMANDS.md)을 따릅니다.
 
