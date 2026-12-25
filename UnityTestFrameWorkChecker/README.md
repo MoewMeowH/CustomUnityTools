@@ -6,7 +6,7 @@
 - 대상: `netstandard2.0`, `Microsoft.CodeAnalysis.CSharp` + `Workspaces` 3.8.0
 - 호환: **Unity 6.3 이상**
 - 소스: `HB_TestFrameworkHelper/Analyzers`, `HB_TestFrameworkHelper/CodeFixes`
-- 산출물: `HB_TestFrameworkHelper/bin/Release/netstandard2.0/HB_TestFrameworkHelper.dll`
+- 산출물: `HB_TestFrameworkHelper/bin/Release/netstandard2.0/HB_TestFrameworkHelper.dll` (git에 넣지 않습니다. 커밋하는 것은 패키지 안의 `Assets/Tools/HB_TestFrameworkHelper/Plugins/HB_TestFrameworkHelper.dll` 하나입니다)
 
 ## 진단 규칙 (분류 `HB_CodingConvention`)
 
@@ -40,9 +40,9 @@ public class Slots : MonoBehaviour
 
 ## 어트리뷰트
 
-`[NeedSlotNullCheck]` 어트리뷰트와, 그 필드들을 실제로 널 검사하는 쪽(테스트 · 에디터 도구)은 **Unity 프로젝트에 있습니다.** 이 저장소에는 분석기만 있습니다.
+`[NeedSlotNullCheck]` 어트리뷰트와, 그 필드들을 실제로 널 검사하는 쪽(테스트 · 에디터 도구)은 [HB_TestFrameworkHelper](../Assets/Tools/HB_TestFrameworkHelper/README.md) 패키지에 있습니다. 이 폴더에는 분석기만 있습니다.
 분석기는 이름(`NeedSlotNullCheck` / `NeedSlotNullCheckAttribute`)으로만 판별하므로 namespace는 자유입니다.
-HB_TestFrameworkHelper 패키지는 `HB.TestFrameworkHelper` namespace에 둡니다. 쓰는 쪽 파일에 `using HB.TestFrameworkHelper;`가 필요합니다 (코드 수정은 이 using을 넣지 않습니다).
+패키지는 어트리뷰트를 `HB.TestFrameworkHelper` namespace에 둡니다. 쓰는 쪽 파일에 `using HB.TestFrameworkHelper;`가 필요합니다 (코드 수정은 이 using을 넣지 않습니다).
 
 ```csharp
 namespace HB.TestFrameworkHelper
@@ -52,7 +52,18 @@ namespace HB.TestFrameworkHelper
 }
 ```
 
+## 패키지 갱신
+
+소스를 고치면 Release로 빌드한 dll을 패키지에 복사하고 소스와 같이 커밋합니다. `.meta`는 그대로 둡니다. (저장소 루트에서)
+
+```powershell
+dotnet build UnityTestFrameWorkChecker/HB_TestFrameworkHelper/HB_TestFrameworkHelper.csproj -c Release
+Copy-Item UnityTestFrameWorkChecker/HB_TestFrameworkHelper/bin/Release/netstandard2.0/HB_TestFrameworkHelper.dll Assets/Tools/HB_TestFrameworkHelper/Plugins/HB_TestFrameworkHelper.dll
+```
+
 ## 빌드 · Unity에 넣기
+
+패키지를 설치하면 아래 순서가 필요 없습니다. dll만 직접 넣을 때의 순서입니다.
 
 1. `dotnet build HB_TestFrameworkHelper/HB_TestFrameworkHelper.csproj -c Release`
    또는 Rider에서 `HB_TestFrameworkHelper.sln`을 열고 Release로 빌드합니다.

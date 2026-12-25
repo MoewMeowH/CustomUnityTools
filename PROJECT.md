@@ -8,7 +8,7 @@
 
 ## 빌드 · 시험
 
-(솔루션 경로와 시험 명령을 적는다)
+* `EString/` · `UnityTestFrameWorkChecker/` — 패키지 `HB_E2String` · `HB_TestFrameworkHelper`에 넣는 Roslyn dll의 소스 (`Assets` 밖). 고치면 Release로 빌드해 패키지 `Plugins/`의 dll을 바꾸고 같이 커밋한다 (명령은 각 폴더 README). 시험은 없다.
 
 ## 그 밖의 규칙
 

@@ -153,6 +153,19 @@ Unity CLI 명령을 새로 만들 때는 [CLI 명령 규칙](CLI_COMMANDS.md)을
 
 ---
 
+## 분석기 · 생성기 소스
+
+패키지 안의 Roslyn dll을 만드는 소스는 `Assets` 밖에 있습니다. 패키지를 설치해 쓰기만 할 때는 필요 없습니다.
+
+| 폴더 | 종류 | dll이 들어가는 패키지 |
+| :--- | :--- | :--- |
+| [EString](EString/README.md) | 소스 생성기 | `HB_E2String` |
+| [UnityTestFrameWorkChecker](UnityTestFrameWorkChecker/README.md) | 분석기 · 코드 수정 | `HB_TestFrameworkHelper` |
+
+빌드에는 .NET SDK 6 이상이 필요합니다. 소스를 고친 뒤 패키지의 dll을 바꾸는 방법은 각 폴더의 문서에 있습니다.
+
+---
+
 ## 라이선스
 
 본 저장소의 모든 도구는 상업적 및 비상업적 프로젝트에서 자유롭게 사용할 수 있습니다.

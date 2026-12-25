@@ -6,7 +6,7 @@
 - 대상: `netstandard2.0`, `Microsoft.CodeAnalysis.CSharp` 4.3.0 (`IIncrementalGenerator`)
 - 호환: **Unity 6.3 이상**. Unity 6은 생성기에 Roslyn 4.3을 요구합니다. Unity 2022 이하에서는 dll이 로드되지 않습니다. 생성 코드는 C# 8 문법만 쓰며 Unity API에 의존하지 않습니다.
 - 증분 생성: enum마다 분석 결과를 캐시해 바뀐 enum만 다시 생성합니다 (IDE에서 입력할 때 가벼움). 같은 파일 안의 enum은 위치가 바뀌므로 함께 다시 생성됩니다.
-- 산출물: `Script/bin/Release/netstandard2.0/EString.dll`
+- 산출물: `Script/bin/Release/netstandard2.0/EString.dll` (git에 넣지 않습니다. 커밋하는 것은 패키지 안의 `Assets/Tools/HB_E2String/Plugins/EString.dll` 하나입니다)
 
 ## 옵션 (`E2StringOptions`)
 
@@ -108,7 +108,18 @@ Perm   w  = 5.ToPermFast();                              // Read | Exec (IntConv
 | `E2S004` | 생성 클래스 이름이 같은 namespace에서 겹침 (예: 최상위 `Outer_E`와 중첩 `Outer.E`) | 뒤에 나온 enum은 생성하지 않음 |
 | `E2S005` | 같은 namespace에서 `To{Enum}Fast` 확장 메서드 이름이 겹침 (예: `Outer1.Kind`와 `Outer2.Kind`) | 생성함. `"x".ToKindFast()` 확장 호출이 모호하므로 `Outer1_KindExtensions.ToKindFast("x")`처럼 정적 호출로 씀 |
 
+## 패키지 갱신
+
+소스를 고치면 Release로 빌드한 dll을 패키지에 복사하고 소스와 같이 커밋합니다. `.meta`는 그대로 둡니다. (저장소 루트에서)
+
+```powershell
+dotnet build EString/Script/EString.csproj -c Release
+Copy-Item EString/Script/bin/Release/netstandard2.0/EString.dll Assets/Tools/HB_E2String/Plugins/EString.dll
+```
+
 ## Unity에 넣기
+
+[HB_E2String](../Assets/Tools/HB_E2String/README.md) 패키지를 설치하면 아래 순서가 필요 없습니다. dll만 직접 넣을 때의 순서입니다.
 
 1. `dotnet build Script/EString.csproj -c Release`
 2. `EString.dll`을 Unity 프로젝트의 `Assets/` 아래에 복사합니다. `Editor` 폴더 밖에 두세요.

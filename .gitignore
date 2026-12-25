@@ -74,3 +74,12 @@ ProjectSettings/TimelineSettings.asset
 /.claude/push_guard.local.txt
 # 지휘자 실수 목록 (작업 환경 이야기가 들어가 로컬에만)
 /MISTAKES.md
+
+# 패키지에 넣는 분석기 · 생성기 소스 (Assets 밖). 위의 *.csproj · *.sln 제외를 여기서만 푼다
+!/EString/**/*.csproj
+!/UnityTestFrameWorkChecker/**/*.csproj
+!/UnityTestFrameWorkChecker/**/*.sln
+/EString/**/bin/
+/EString/**/obj/
+/UnityTestFrameWorkChecker/**/bin/
+/UnityTestFrameWorkChecker/**/obj/
