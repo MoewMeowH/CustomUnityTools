@@ -12,6 +12,8 @@ namespace HB.UIResolution.Flow
     internal sealed class FlowTargetFinder
     {
         private const int k_MaxListed = 5;
+        /// <summary>가운데를 못 누를 때 요소를 가로 · 세로로 나눠 보는 칸 수.</summary>
+        private const int k_SpotCells = 10;
         /// <summary>플로우 파일의 경로에 적을 수 없는 글자.</summary>
         private static readonly char[] s_Unwritable = { '"', '\r', '\n' };
 
@@ -129,12 +131,9 @@ namespace HB.UIResolution.Flow
             return false;
         }
 
-        /// <summary>
-        /// 가운데를 눌렀을 때 이 요소가 눌리는가. 눌리면 누를 화면 좌표와 눌림을 받는 오브젝트를 준다.
-        /// </summary>
-        internal bool CanTap(RectTransform rt, out Vector2 position, out GameObject handler, out string reason)
+        /// <summary>지금 누름을 받을 수 있는 것인가 (자리가 가려졌는지는 보지 않는다). 받을 수 있으면 받는 오브젝트를 준다.</summary>
+        internal static bool CanReceiveTap(RectTransform rt, out GameObject handler, out string reason)
         {
-            position = ScreenRect(rt).center;
             handler = HandlerOf(rt.gameObject);
             reason = null;
             if (handler == null)
@@ -145,11 +144,6 @@ namespace HB.UIResolution.Flow
             if (handler.TryGetComponent(out Selectable selectable) && !selectable.IsInteractable())
             {
                 reason = "버튼이 막혀 있다 (interactable 꺼짐)";
-                return false;
-            }
-            if (position.x < 0f || position.y < 0f || position.x >= Screen.width || position.y >= Screen.height)
-            {
-                reason = $"가운데가 화면 밖이다 ({position.x:0}, {position.y:0}, 화면 {Screen.width}x{Screen.height})";
                 return false;
             }
             EventSystem eventSystem = EventSystem.current;
@@ -163,19 +157,48 @@ namespace HB.UIResolution.Flow
                 reason = "EventSystem이 InputSystemUIInputModule을 쓰지 않는다 (새 Input System만 지원)";
                 return false;
             }
-
-            GameObject top = TopHit(position);
-            if (top == null)
-            {
-                reason = "그 자리에 눌리는 UI가 없다 (raycastTarget · CanvasGroup blocksRaycasts · 스크롤 밖을 본다)";
-                return false;
-            }
-            if (HandlerOf(top) != handler)
-            {
-                reason = $"다른 것에 가려졌다 — 맨 위: {FlowPath.Describe(top.transform)}";
-                return false;
-            }
             return true;
+        }
+
+        /// <summary>요소의 가운데를 눌러도 <paramref name="handler"/>가 눌리지 않는 이유. 눌리면 null.</summary>
+        internal string WhyCenterBlocked(RectTransform rt, GameObject handler, out Vector2 center)
+        {
+            center = ScreenRect(rt).center;
+            if (center.x < 0f || center.y < 0f || center.x >= Screen.width || center.y >= Screen.height)
+                return $"가운데가 화면 밖이다 ({center.x:0}, {center.y:0}, 화면 {Screen.width}x{Screen.height})";
+            GameObject top = TopHit(center);
+            if (top == null)
+                return "그 자리에 눌리는 UI가 없다 (raycastTarget · CanvasGroup blocksRaycasts · 스크롤 밖을 본다)";
+            return HandlerOf(top) == handler ? null : $"다른 것에 가려졌다 — 맨 위: {FlowPath.Describe(top.transform)}";
+        }
+
+        /// <summary>눌리는 칸이 가장 크게 모인 곳의 한가운데 칸. 크기가 같으면 요소의 가운데에서 가까운 쪽. 없으면 false.</summary>
+        internal bool TryFindSpot(RectTransform rt, GameObject handler, out Vector2 position)
+        {
+            Rect rect = ScreenRect(rt);
+            Vector2 center = position = rect.center;
+            Vector2 min = Vector2.Max(rect.min, Vector2.zero);
+            Vector2 cell = (Vector2.Min(rect.max, new Vector2(Screen.width, Screen.height)) - min) / k_SpotCells;
+            // 이 칸을 오른쪽 위 끝으로 하는, 모두 눌리는 정사각형의 한 변 (0번 줄 · 칸은 비워 둔다).
+            var sides = new int[k_SpotCells + 1, k_SpotCells + 1];
+            int best = 0;
+            for (int y = 1; y <= k_SpotCells; y++)
+            {
+                for (int x = 1; x <= k_SpotCells; x++)
+                {
+                    GameObject top = TopHit(min + new Vector2((x - 0.5f) * cell.x, (y - 0.5f) * cell.y));
+                    if (top == null || HandlerOf(top) != handler)
+                        continue;
+                    int side = 1 + Mathf.Min(sides[x - 1, y - 1], Mathf.Min(sides[x - 1, y], sides[x, y - 1]));
+                    sides[x, y] = side;
+                    Vector2 spot = min + new Vector2((x - side / 2 - 0.5f) * cell.x, (y - side / 2 - 0.5f) * cell.y);
+                    if (side < best || (side == best && (spot - center).sqrMagnitude >= (position - center).sqrMagnitude))
+                        continue;
+                    best = side;
+                    position = spot;
+                }
+            }
+            return best > 0;
         }
 
         /// <summary>이 자리를 누르면 맨 위에서 맞는 것 (<paramref name="except"/>는 없는 셈 친다). 없으면 null.</summary>

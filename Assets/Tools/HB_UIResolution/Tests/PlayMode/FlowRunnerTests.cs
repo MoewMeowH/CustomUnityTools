@@ -133,8 +133,121 @@ namespace HB.UIResolution.Tests
             yield return RunToEnd("timeout 0.5\ntap Lobby/ShopButton\nshot after");
             StringAssert.Contains("가려졌다", FailedMessage());
             StringAssert.Contains("ShopPopup", FailedMessage());
+            StringAssert.Contains("보이는 데도", FailedMessage());
             Assert.AreEqual(FlowStepResult.NotRun, m_Runner.Results[1].status);
             CollectionAssert.AreEqual(new[] { "failed" }, m_Shots);
+        }
+
+        [UnityTest]
+        public IEnumerator CoveredCenter_IsTappedWhereVisible_AndNoted()
+        {
+            // 왼쪽 · 위쪽 가장자리만 조금 보인다.
+            Panel("Overlay", m_Canvas.transform, new Vector2(0.35f, 0f), new Vector2(1f, 0.18f));
+            yield return RunToEnd("tap Lobby/ShopButton\nwait ShopPopup");
+            AssertPassed();
+            StringAssert.Contains("보이는 데를 눌렀다", m_Runner.Results[0].message);
+            StringAssert.Contains("Canvas/Overlay", m_Runner.Results[0].message);
+            Assert.IsNull(m_Runner.Results[1].message);
+        }
+
+        [UnityTest]
+        public IEnumerator CenterOffScreen_IsTappedWhereVisible_AndNoted()
+        {
+            int clicked = 0;
+            Button(m_Gold.transform.parent, "Edge", new Vector2(-0.3f, 0.4f), new Vector2(0.2f, 0.5f), () => clicked++);
+            yield return RunToEnd("tap Edge");
+            AssertPassed();
+            Assert.AreEqual(1, clicked);
+            StringAssert.Contains("화면 밖", m_Runner.Results[0].message);
+        }
+
+        [UnityTest]
+        public IEnumerator BrieflyCoveredCenter_WaitsForCenter()
+        {
+            RectTransform overlay = Panel("Overlay", m_Canvas.transform, new Vector2(0.35f, 0f), new Vector2(1f, 0.18f));
+            Run("tap Lobby/ShopButton\nwait ShopPopup");
+            yield return new WaitForSecondsRealtime(0.4f);
+            Assert.IsFalse(m_Popup.gameObject.activeSelf);
+            Object.DestroyImmediate(overlay.gameObject);
+            while (!m_Runner.IsDone)
+                yield return null;
+            AssertPassed();
+            Assert.IsNull(m_Runner.Results[0].message);
+        }
+
+        [UnityTest]
+        public IEnumerator BrieflyCoveredCenter_OfLateButton_WaitsForCenter()
+        {
+            GameObject shop = m_Canvas.transform.Find("Lobby/ShopButton").gameObject;
+            shop.SetActive(false);
+            Run("tap Lobby/ShopButton\nwait ShopPopup");
+            yield return new WaitForSecondsRealtime(1.5f);
+            shop.SetActive(true);
+            RectTransform overlay = Panel("Overlay", m_Canvas.transform, new Vector2(0.35f, 0f), new Vector2(1f, 0.18f));
+            yield return new WaitForSecondsRealtime(0.4f);
+            Assert.IsFalse(m_Popup.gameObject.activeSelf);
+            Object.DestroyImmediate(overlay.gameObject);
+            while (!m_Runner.IsDone)
+                yield return null;
+            AssertPassed();
+            Assert.IsNull(m_Runner.Results[0].message);
+        }
+
+        [UnityTest]
+        public IEnumerator TapWhereVisible_NotReceived_SaysWhereItTapped()
+        {
+            Panel("Overlay", m_Canvas.transform, new Vector2(0.35f, 0f), new Vector2(1f, 0.18f));
+            m_EventSystem.GetComponent<InputSystemUIInputModule>().actionsAsset.Disable();
+            yield return RunToEnd("tap Lobby/ShopButton");
+            StringAssert.Contains("닿지 않았다", FailedMessage());
+            StringAssert.Contains("보이는 데를 눌렀다", FailedMessage());
+            StringAssert.Contains("Canvas/Overlay", FailedMessage());
+        }
+
+        [UnityTest]
+        public IEnumerator LongWait_DoesNotSayTimedOut_WhenButtonAppears()
+        {
+            GameObject shop = m_Canvas.transform.Find("Lobby/ShopButton").gameObject;
+            shop.SetActive(false);
+            Run("tap Lobby/ShopButton");
+            var seen = new HashSet<string>();
+            float show = Time.realtimeSinceStartup + 1.3f;
+            while (!m_Runner.IsDone)
+            {
+                shop.SetActive(Time.realtimeSinceStartup >= show);
+                if (m_Runner.CurrentStep?.message != null)
+                    seen.Add(m_Runner.CurrentStep.message);
+                yield return null;
+            }
+            AssertPassed();
+            Assert.IsNotEmpty(seen);
+            Assert.IsFalse(seen.Any(m => m.Contains("시간이 지났다")), string.Join("\n", seen));
+        }
+
+        [UnityTest]
+        public IEnumerator SlowShot_ShowsReasonWhileWaiting()
+        {
+            Action<string> finish = null;
+            m_Runner = FlowRunner.Run(FlowScript.Parse("shot slow", new List<FlowError>()), (step, isFailure, done) => finish = done);
+            while (finish == null)
+                yield return null;
+            yield return new WaitForSecondsRealtime(1.3f);
+            StringAssert.Contains("찍히지 않았다", m_Runner.CurrentStep.message);
+            finish(null);
+            while (!m_Runner.IsDone)
+                yield return null;
+            AssertPassed();
+            Assert.IsNull(m_Runner.Results[0].message);
+        }
+
+        [UnityTest]
+        public IEnumerator LongWait_ShowsReasonBeforeFailing()
+        {
+            Panel("Overlay", m_Canvas.transform, Vector2.zero, Vector2.one);
+            Run("tap Lobby/ShopButton");
+            yield return new WaitForSecondsRealtime(1.5f);
+            Assert.IsFalse(m_Runner.IsDone);
+            StringAssert.Contains("Canvas/Overlay", m_Runner.CurrentStep.message);
         }
 
         [UnityTest]

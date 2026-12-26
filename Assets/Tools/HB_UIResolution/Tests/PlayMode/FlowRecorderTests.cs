@@ -251,6 +251,7 @@ namespace HB.UIResolution.Tests
             CollectionAssert.AreEqual(new[] { "Canvas/Dim" }, m_Recorded);
             Assert.AreEqual(1, m_Notices.Count);
             StringAssert.Contains("Canvas/Window", m_Notices[0]);
+            StringAssert.Contains("보이는 데", m_Notices[0]);
         }
 
         [UnityTest]

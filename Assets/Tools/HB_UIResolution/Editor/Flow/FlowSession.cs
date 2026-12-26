@@ -252,8 +252,9 @@ namespace HB.UIResolution.Editor.Flow
                 m_Report.height = m_Runner.ScreenSize.y;
                 m_Report.errors = m_Runner.Logs;
                 m_Report.errorCount = m_Runner.LogCount;
-                if (status == FlowReport.Aborted && m_Runner.CurrentStep != null)
-                    m_Report.message += $" ({m_Runner.CurrentStep.line}번째 줄 \"{m_Runner.CurrentStep.source}\"을 하던 중)";
+                FlowStepResult step = m_Runner.CurrentStep;
+                if (status == FlowReport.Aborted && step != null)
+                    m_Report.message += $" ({step.line}번째 줄 \"{step.source}\"을 하던 중{(string.IsNullOrEmpty(step.message) ? string.Empty : ". " + step.message)})";
             }
 
             // 하나가 실패해도 나머지는 되돌리고, 결과는 반드시 남긴다.

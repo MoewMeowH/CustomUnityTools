@@ -1,6 +1,6 @@
 {
   "name": "com.hb.uiresolution",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "displayName": "HB_UIResolution",
   "description": "Editor tool for checking uGUI at many portrait screens: in Play mode it switches the Device Simulator device or Game view size, opens each UI through a project hook, and saves a screenshot, a layout JSON and hints (TMP overflow, off screen, safe area) per screen. Supports opening a UI and then switching screens (foldables) and resuming a stopped run. A viewer window shows results as a grid, stores OK / problem / memo per UI in JSON files meant for git, keeps a previous OK when the layout fingerprint is unchanged, and exports problems to a self-contained HTML folder. Flows (*.qaflow text files) tap through screens, check texts and take screenshots in one run, started from the Unity CLI or from a graph window that records taps in Play mode and replays them.",
   "unity": "6000.3",

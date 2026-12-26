@@ -18,6 +18,7 @@ namespace HB.UIResolution.Flow
         public string source;
         public string status = NotRun;
         public float seconds;
+        /// <summary>실패한 이유, 오래 기다리는 중이면(도중에 멈췄으면) 기다린 이유. 통과했어도 가운데가 아닌 데를 눌렀으면 적는다.</summary>
         public string message;
     }
 
@@ -43,8 +44,11 @@ namespace HB.UIResolution.Flow
 
         private const float k_PollSeconds = 0.1f;
         private const float k_StillLimitSeconds = 2f;
+        /// <summary>이만큼 기다려도 안 되면 까닭을 보이고, 가려진 가운데 대신 보이는 데를 찾는다.</summary>
+        private const float k_PatienceSeconds = 1f;
         private const float k_CaptureLimitSeconds = 15f;
         private const float k_TouchLimitSeconds = 0.5f;
+        private const string k_NotCaptured = "찍히지 않았다 (도는 동안 Game 탭이 가려졌거나 Device Simulator 창이 열렸는지 본다)";
         private const int k_MaxLogs = 50;
 
         private readonly FlowTargetFinder m_Finder = new FlowTargetFinder();
@@ -55,9 +59,14 @@ namespace HB.UIResolution.Flow
         private float m_StepStart;
         private float m_TappableSince;
         private Vector2? m_LastTapPosition;
+        /// <summary>누를 것의 가운데가 막혀 기다리기 시작한 때 (보이는 데를 찾다 못 찾았으면 그때). 막히지 않았으면 null.</summary>
+        private float? m_BlockedSince;
+        private bool m_HasNoSpot;
         private int? m_LastLayoutHash;
         private Vector2 m_TapPosition;
         private GameObject m_TapHandler;
+        /// <summary>가운데가 아닌 데를 누르게 된 이유. 가운데를 누르면 null.</summary>
+        private string m_TapNote;
 
         internal FlowStepResult[] Results { get; private set; }
         internal List<FlowLogEntry> Logs { get; } = new List<FlowLogEntry>();
@@ -107,17 +116,23 @@ namespace HB.UIResolution.Flow
             for (m_Index = 0; m_Index < m_Script.Steps.Count; m_Index++)
             {
                 FlowStep step = m_Script.Steps[m_Index];
+                FlowStepResult result = Results[m_Index];
                 m_StepStart = Time.realtimeSinceStartup;
                 m_LastTapPosition = null;
+                m_BlockedSince = null;
                 m_LastLayoutHash = null;
+                m_TapNote = null;
 
                 string reason;
                 while (!Check(step, out reason) && Elapsed < m_Script.TimeoutSeconds)
                 {
+                    if (Elapsed >= k_PatienceSeconds)
+                        result.message = reason;
                     float next = Time.realtimeSinceStartup + k_PollSeconds;
                     while (Time.realtimeSinceStartup < next)
                         yield return null;
                 }
+                result.message = null;
 
                 if (reason == null && step.Command == FlowCommand.Tap)
                 {
@@ -142,6 +157,8 @@ namespace HB.UIResolution.Flow
                     while (m_Input.IsPressed && Time.realtimeSinceStartup - sent < k_TouchLimitSeconds);
                     if (m_Input.IsPressed)
                         reason ??= "손을 뗀 것이 게임에 닿지 않아 클릭이 끝나지 않았다";
+                    if (reason != null && m_TapNote != null)
+                        reason += $" — {m_TapNote}";
                     yield return null;
                 }
                 else if (reason == null && step.Command == FlowCommand.Shot)
@@ -149,10 +166,9 @@ namespace HB.UIResolution.Flow
                     yield return Capture(step, false, error => reason = error);
                 }
 
-                FlowStepResult result = Results[m_Index];
                 result.seconds = Elapsed;
                 result.status = reason == null ? FlowStepResult.Passed : FlowStepResult.Failed;
-                result.message = reason;
+                result.message = reason ?? m_TapNote;
                 if (reason != null)
                 {
                     HasFailed = true;
@@ -177,8 +193,12 @@ namespace HB.UIResolution.Flow
                 error = e;
             });
             while (!finished && Time.realtimeSinceStartup - start < k_CaptureLimitSeconds)
+            {
+                if (!isFailure && Time.realtimeSinceStartup - start >= k_PatienceSeconds)
+                    Results[m_Index].message = "아직 " + k_NotCaptured;
                 yield return null;
-            done(finished ? error : $"{k_CaptureLimitSeconds:0}초 안에 찍히지 않았다 (도는 동안 Game 탭이 가려졌거나 Device Simulator 창이 열렸는지 본다)");
+            }
+            done(finished ? error : $"{k_CaptureLimitSeconds:0}초 안에 {k_NotCaptured}");
         }
 
         /// <summary>
@@ -210,6 +230,7 @@ namespace HB.UIResolution.Flow
             if (rt == null)
             {
                 m_LastTapPosition = null;
+                m_BlockedSince = null;
                 bool lastChance = Elapsed + k_PollSeconds >= m_Script.TimeoutSeconds;
                 return lastChance && m_Finder.FindShown(step.Path).Count == 0 ? m_Finder.ExplainMissing(step.Path) : reason;
             }
@@ -233,19 +254,46 @@ namespace HB.UIResolution.Flow
 
         private string CheckTap(RectTransform rt)
         {
-            if (!m_Finder.CanTap(rt, out m_TapPosition, out m_TapHandler, out string reason))
+            Vector2? last = m_LastTapPosition;
+            m_LastTapPosition = null;
+            m_TapNote = null;
+            if (!FlowTargetFinder.CanReceiveTap(rt, out m_TapHandler, out string reason))
             {
-                m_LastTapPosition = null;
+                m_BlockedSince = null;
                 return reason;
+            }
+            reason = m_Finder.WhyCenterBlocked(rt, m_TapHandler, out m_TapPosition);
+            if (reason == null)
+            {
+                m_BlockedSince = null;
+            }
+            else
+            {
+                // 창이 열리고 닫히는 동안에는 잠깐 가려지는 것이 많다. 기다려도 가운데가 막혀 있으면 사람처럼 보이는 데를 누르고 알린다.
+                if (!m_BlockedSince.HasValue)
+                {
+                    m_BlockedSince = Time.realtimeSinceStartup;
+                    m_HasNoSpot = false;
+                }
+                if (Time.realtimeSinceStartup - m_BlockedSince >= Mathf.Min(k_PatienceSeconds, m_Script.TimeoutSeconds * 0.5f))
+                {
+                    m_HasNoSpot = !m_Finder.TryFindSpot(rt, m_TapHandler, out m_TapPosition);
+                    // 한 번 찾는 데 레이캐스트가 100번 든다 (대상 1,000개면 25ms). 못 찾았으면 다시 이만큼 기다린 뒤에 찾는다.
+                    if (m_HasNoSpot)
+                        m_BlockedSince = Time.realtimeSinceStartup;
+                    else
+                        m_TapNote = $"가운데 대신 보이는 데를 눌렀다 — {reason}";
+                }
+                if (m_TapNote == null)
+                    return m_HasNoSpot ? $"{reason} — 보이는 데도 누를 자리가 없다" : reason;
             }
             // 열리는 연출 중에 누르면 손을 떼기 전에 버튼이 비켜난다. 두 번 재서 같은 자리일 때 누른다.
             // 늘 흔들리는 버튼도 있으므로, 누를 수 있게 되고 잠시 뒤에는 움직여도 지금 자리를 누른다.
-            Vector2? last = m_LastTapPosition;
             m_LastTapPosition = m_TapPosition;
             if (!last.HasValue)
             {
                 m_TappableSince = Time.realtimeSinceStartup;
-                return "이제 막 누를 수 있게 됐는데 제한 시간이 지났다 (timeout을 늘린다)";
+                return "방금 누를 수 있게 돼서 멎었는지 보는 중이다 (이대로 실패했으면 timeout을 늘린다)";
             }
             bool still = (last.Value - m_TapPosition).sqrMagnitude < 1f;
             return still || Time.realtimeSinceStartup - m_TappableSince >= k_StillLimitSeconds ? null : "버튼이 계속 움직인다";

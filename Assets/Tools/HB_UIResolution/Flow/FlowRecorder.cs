@@ -171,10 +171,15 @@ namespace HB.UIResolution.Flow
         {
             if (m_PressedPath == null)
                 return $"적지 못했다 — 이 요소 하나만 고를 경로가 없다: {FlowPath.Describe(rt)}";
-            if (!m_Finder.CanTap(rt, out _, out _, out string reason))
-                return $"적었지만 재생할 때는 가운데를 눌러서 실패할 수 있다 — {reason}";
+            if (!FlowTargetFinder.CanReceiveTap(rt, out GameObject handler, out string reason))
+                return $"적었지만 재생할 때 실패할 수 있다 — {reason}";
+            reason = m_Finder.WhyCenterBlocked(rt, handler, out _);
+            if (reason != null && !m_Finder.TryFindSpot(rt, handler, out _))
+                return $"적었지만 재생할 때는 누를 자리를 못 찾아 실패할 수 있다 — {reason}";
             if (m_PressedPath == m_LastPath && m_Pressed != m_LastTapped)
                 return "적었지만 앞 줄과 경로가 같은 다른 요소다. 재생할 때 앞 것이 아직 남아 있으면 앞 것을 또 누른다 — 두 줄 사이에 새로 뜬 것을 기다리는 줄([+기다리기])을 넣는다";
+            if (reason != null)
+                return $"적었다. 재생할 때도 가운데가 비지 않으면 보이는 데를 누른다 — {reason}";
             return null;
         }
 

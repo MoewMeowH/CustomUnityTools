@@ -64,6 +64,7 @@ namespace HB.UIResolution.Editor.Cli
                 report.seconds,
                 size = $"{report.width}x{report.height}",
                 steps = report.steps.Length,
+                notes = report.steps.Where(s => !string.IsNullOrEmpty(s.message)).Select(s => $"{s.line}번째 줄 \"{s.source}\": {s.message}"),
                 shots = report.shots.Select(s => new
                 {
                     file = Path.Combine(session.Folder, s.file),
