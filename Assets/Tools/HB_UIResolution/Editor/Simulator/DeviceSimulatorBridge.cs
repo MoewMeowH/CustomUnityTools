@@ -63,6 +63,12 @@ namespace HB.UIResolution.Editor
             return view != null && api.SimulatorWindow.IsInstanceOfType(view);
         }
 
+        /// <summary>
+        /// Device Simulator 창이 하나라도 열려 있는가. 메인 뷰가 Game 뷰여도 이 창이 있으면
+        /// <c>WaitForEndOfFrame</c>이 불리지 않는다 (6000.3 실측).
+        /// </summary>
+        internal static bool HasOpenWindow() => Resources.FindObjectsOfTypeAll(RequireApi().SimulatorWindow).Length > 0;
+
         /// <summary>메인 Play 뷰 창 타입의 전체 이름 (없으면 null).</summary>
         internal static string MainViewTypeName()
         {

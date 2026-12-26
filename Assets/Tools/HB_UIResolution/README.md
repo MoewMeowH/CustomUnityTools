@@ -5,6 +5,8 @@ uGUI가 여러 세로 화면(폰 · 태블릿 · 폴더블)에서 제대로 나�
 Play 모드에서 게임에 들어간 뒤 [찍기]를 누르면, 정해 둔 화면마다 UI를 하나씩 열고 스크린샷 · 레이아웃 JSON · 자동 힌트를 남깁니다.
 결과는 뷰어 창에서 격자로 보고 항목마다 OK · 문제 · 메모를 남기며(git에 커밋하는 확인 상태), 문제만 골라 HTML로 내보내 공유합니다.
 
+누르고 넘어가며 확인할 때는 **플로우**를 씁니다 — 텍스트 파일에 적은 순서대로 버튼을 누르고 · 기다리고 · 글자를 확인하고 · 찍습니다 (아래 "플로우").
+
 ---
 
 ## 설치
@@ -81,12 +83,52 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_UIResolut
 - **HTML 내보내기** — 고른 폴더에 `index.html` + `img/`(PNG 사본). 범위는 문제만(기본) · 문제 + 미확인 · 전체 (확인 대상 — 데이터 없음 · 실패는 빠짐). 스크립트 · 외부 파일 없이 열리는 한 장입니다. 같은 폴더에 다시 내보내면 예전 `img/` 파일은 지우지 않습니다.
 - "데이터 없음"(채울 데이터 메모와 함께) · "실패"(단계 · 메시지)는 확인 대상이 아니고 오른쪽 아래에 따로 모입니다.
 
+## 플로우 (정해 둔 순서대로 눌러 보기)
+
+`*.qaflow` 파일 하나를 Play 모드에서 끝까지 돌리고 결과를 폴더로 남깁니다. Input System 패키지(1.4 이상)와 `InputSystemUIInputModule`을 쓰는 uGUI 프로젝트에서 돕니다. 부르는 방법은 지금은 Unity CLI(`com.unity.pipeline`)뿐입니다.
+
+```bash
+unity command uiresolution run_flow --file QA/shop_buy.qaflow --size 1080x2340
+```
+
+```text
+# 상점에서 하나 사기
+wait  Lobby/ShopButton
+tap   Lobby/ShopButton
+shot  shop_open  | 상품 이름이 잘리거나 버튼과 겹치지 않는지
+tap   ShopPopup/BuyButton
+text  Lobby/GoldText = 900
+tap   ShopPopup/CloseButton
+gone  ShopPopup
+```
+
+| 줄 | 하는 일 |
+|---|---|
+| `wait 경로` | 화면에 나올 때까지 기다린다 |
+| `gone 경로` | 화면에서 사라질 때까지 기다린다. 이름을 잘못 적어도 "없다"로 통과하므로, 먼저 `wait`로 떠 있는 것을 확인한다 |
+| `tap 경로` | 누를 수 있고 멎을 때까지 기다렸다가 가운데를 가상 터치로 누른다 (계속 움직이면 2초 뒤에 그 자리를) |
+| `text 경로 = 값` | 글자가 그 값이 될 때까지 기다린다 (TMP · Text). TMP는 태그가 있는 글자 · 뗀 글자 중 하나와 같으면 된다. 줄바꿈은 `\n`으로 적는다 |
+| `shot 이름 \| 봐줄 것` | 움직임 · 페이드가 멎으면 찍는다 (계속되면 2초 뒤에). `\|` 뒤 글은 결과에 그대로 적힌다 |
+| `timeout 20` | 맨 위에만. 한 줄이 기다리는 최대 초 (기본 10) |
+
+- **경로**는 하이어라키 경로의 뒷부분이 맞으면 됩니다. `(Clone)`은 떼고 비교하고, 이름에 빈칸이 있으면 큰따옴표로 감쌉니다. 보이는 것이 둘 이상 맞으면 고르지 않고 실패하며 후보를 적습니다 — 경로를 더 길게 쓰거나 `이름[1]`(같은 부모 아래 같은 이름 중 0부터)로 고릅니다. 맨 위 오브젝트는 열린 씬 순서대로 모든 씬을 합쳐 세고 DontDestroyOnLoad가 맨 뒤입니다. 실패 이유에 나온 경로는 그대로 옮겨 쓸 수 있습니다.
+- **실패하면 멈춥니다.** 그 화면을 찍고 이유를 적습니다 — 꺼져 있음 · 투명하거나 화면 · 스크롤 영역 밖 · 버튼이 막힘 · 다른 것에 가려짐(가린 요소 이름) · 글자가 다름(지금 글자) 등. 힌트와 콘솔 오류는 기록만 하고 계속합니다.
+- **결과**는 `UIResolutionResults/flows/<플로우>_<시각>/`의 `result.json`(줄마다 상태 · 걸린 시간 · 이유, 찍은 것 · 봐줄 것 · 힌트, 콘솔 오류)과 PNG입니다. 힌트는 위 "결과"와 같고 safe area는 검사하지 않습니다.
+- 도는 동안 실제 마우스 · 펜 · 터치를 끄고, 창이 뒤에 있어도 돌게 입력 설정과 `runInBackground`를 바꿉니다. `--size`를 주면 Game 뷰 크기도 바꿉니다. 끝 · 실패 · Play 종료 · 스크립트 다시 로드 · 에디터 종료 때 모두 되돌립니다. 되돌리지 못한 것은 `restoreWarnings`에 적힙니다.
+- 에디터가 일시정지되면 멈춥니다. Console의 *Error Pause*를 끄고 돌리세요.
+- 플로우가 도는 동안 같은 에디터에 보낸 다른 CLI 명령은 끝날 때까지 기다립니다. 도중에 멈추려면 명령을 Ctrl+C로 끊거나 Play를 끕니다. `--timeout`(기본 600초)으로 끊기면 CLI 답에는 이유가 없지만, 거기까지의 `result.json`은 결과 폴더에 남습니다.
+- 위의 해상도 [찍기]와는 함께 돌지 않습니다. 먼저 시작한 쪽이 끝난 뒤 시작합니다.
+- Device Simulator 창이 하나라도 열려 있으면 시작하지 않습니다 (Unity가 화면 찍을 때를 알려 주지 않습니다). 창을 닫거나 Game 뷰로 바꾸고 돌립니다.
+- Game 탭이 다른 탭에 가려져 있으면 시작할 때 앞으로 꺼냅니다. 도는 동안에는 가리지 마세요.
+- 실제로 누르는 것이니 결제 · 삭제처럼 되돌릴 수 없는 화면은 플로우에 넣지 마세요.
+- 예시: Package Manager의 Samples → *Example Flow*. 빈 씬의 오브젝트에 `ExampleFlowShop`을 붙이고 Play한 뒤 `shop_buy.qaflow`를 돌립니다.
+
 ## 주의
 
 - **Unity internal API를 씁니다** (Game 뷰 사이즈, Device Simulator). Unity 버전을 올린 뒤 EditMode 테스트 `ReflectionTargets_AllFound` 두 개를 돌려 보세요.
 - **Game 뷰 사이즈 목록은 사용자 전역 파일입니다** (`%APPDATA%/Unity/Editor-5.x/Preferences/GameViewSizes.asset`). `HB_UIResolution` 슬롯 하나만 쓰고 끝날 때 지웁니다. 남았으면 창의 [Game 뷰 사이즈 정리].
 - Play 종료 · 스크립트 다시 로드 · 에디터 종료로 멈추면 화면 · 언어를 되돌리고 멈춥니다. 다시 로드 뒤 자동으로 이어 하지 않습니다.
-- `HB.UIResolution.CaptureHost` 어셈블리는 프레임 끝 캡처용입니다 (`UNITY_EDITOR` 제약 — 빌드에 들어가지 않음).
+- `HB.UIResolution.CaptureHost` · `HB.UIResolution.Flow` 어셈블리는 Play 중에 도는 컴포넌트용입니다 (`UNITY_EDITOR` 제약 — 빌드에 들어가지 않음).
 
 ## 테스트
 
@@ -95,4 +137,5 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_UIResolut
 | `GameViewResolutionTests.ReflectionTargets_AllFound` · `DeviceSimulatorBridgeTests.ReflectionTargets_AllFound` | 예 | internal 멤버가 모두 찾아지는지 |
 | `CapturePlanTests` · `HintEvaluatorTests` · `ResultWriterTests` | 예 | 계획 순서 · 키 · 입력 해시, 힌트 계산, 저장 · 이어 하기 검증 |
 | `ReviewLogicTests` · `ReviewStoreTests` · `HtmlExporterTests` | 예 | 레이아웃 지문 · 실효 상태, 확인 파일 저장 · 합치기, HTML 범위 · 이스케이프 |
+| `FlowScriptTests` · `FlowRunnerTests` (PlayMode) | 예 | 플로우 읽기 · 경로 비교, 코드로 만든 상점에서 끝까지 · 보임 판정과 실패 이유 · 누르기 타이밍 · 입력 설정 되돌리기 |
 | `SetThenEnd_RestoresSelectionAndRemovesSlot` | 아니요 (`[Explicit]`) | Game 뷰 전환 뒤 원래 사이즈 · 슬롯 목록으로 돌아오는지 (전역 사이즈 파일을 잠깐 바꿈) |

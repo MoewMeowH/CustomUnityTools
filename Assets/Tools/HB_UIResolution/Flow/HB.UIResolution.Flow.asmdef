@@ -1,0 +1,27 @@
+{
+    "name": "HB.UIResolution.Flow",
+    "rootNamespace": "HB.UIResolution.Flow",
+    "references": [
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_EDITOR",
+        "HB_UIRESOLUTION_INPUTSYSTEM"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.inputsystem",
+            "expression": "1.4.0",
+            "define": "HB_UIRESOLUTION_INPUTSYSTEM"
+        }
+    ],
+    "noEngineReferences": false
+}

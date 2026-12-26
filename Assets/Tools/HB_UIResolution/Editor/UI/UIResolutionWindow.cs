@@ -99,7 +99,7 @@ namespace HB.UIResolution.Editor
             EditorGUILayout.Space();
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUI.DisabledScope(running || !CanStart()))
+                using (new EditorGUI.DisabledScope(running || CaptureRunner.IsFlowRunning || !CanStart()))
                 {
                     if (GUILayout.Button("찍기", GUILayout.Height(28)))
                         StartRun(null);
@@ -119,7 +119,7 @@ namespace HB.UIResolution.Editor
 
             if (!EditorApplication.isPlaying)
                 EditorGUILayout.HelpBox("Play 모드에서 게임에 들어간 뒤(실제 계정 상태) 찍는다.", MessageType.None);
-            if (!running && GameViewResolution.IsActive)
+            if (!running && !CaptureRunner.IsFlowRunning && GameViewResolution.IsActive)
             {
                 EditorGUILayout.HelpBox("이전 실행이 Game 뷰 임시 사이즈를 정리하지 못했다.", MessageType.Warning);
                 if (GUILayout.Button("Game 뷰 사이즈 정리"))

@@ -1,0 +1,31 @@
+{
+    "name": "HB.UIResolution.Tests.PlayMode",
+    "rootNamespace": "HB.UIResolution.Tests",
+    "references": [
+        "HB.UIResolution.Flow",
+        "UnityEngine.UI",
+        "Unity.InputSystem",
+        "UnityEngine.TestRunner"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS",
+        "UNITY_EDITOR",
+        "HB_UIRESOLUTION_INPUTSYSTEM"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.inputsystem",
+            "expression": "1.4.0",
+            "define": "HB_UIRESOLUTION_INPUTSYSTEM"
+        }
+    ],
+    "noEngineReferences": false
+}

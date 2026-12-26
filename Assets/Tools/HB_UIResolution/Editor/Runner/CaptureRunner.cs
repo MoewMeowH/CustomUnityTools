@@ -21,6 +21,12 @@ namespace HB.UIResolution.Editor
 
         internal static CaptureRunner Current { get; private set; }
 
+        /// <summary>
+        /// 플로우가 도는 중. 둘 다 Game 뷰 크기와 runInBackground를 바꾸므로 함께 돌리지 않는다.
+        /// 이 어셈블리는 HB.UIResolution.Editor.Flow를 참조하지 않아서 플로우가 시작 · 끝에 적는다.
+        /// </summary>
+        internal static bool IsFlowRunning { get; set; }
+
         internal enum State { Running, Completed, Stopped, Aborted }
 
         internal State Status { get; private set; } = State.Running;
@@ -102,6 +108,8 @@ namespace HB.UIResolution.Editor
         {
             if (Current != null && Current.Status == State.Running)
                 throw new InvalidOperationException("이미 실행 중이다.");
+            if (IsFlowRunning)
+                throw new InvalidOperationException("플로우가 도는 중이다. 끝난 뒤 시작한다.");
             if (!EditorApplication.isPlaying || EditorApplication.isPaused)
                 throw new InvalidOperationException("Play 모드(일시정지 아님)에서 시작한다.");
             if (profile == null)

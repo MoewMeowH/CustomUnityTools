@@ -1,0 +1,9 @@
+# 상점에서 하나 사기
+wait  Lobby/ShopButton
+tap   Lobby/ShopButton
+shot  shop_open  | 상품 이름이 잘리거나 버튼과 겹치지 않는지
+tap   ShopPopup/BuyButton
+text  Lobby/GoldText = 900
+tap   ShopPopup/CloseButton
+gone  ShopPopup
+shot  lobby_after | 골드가 900으로 보이는지

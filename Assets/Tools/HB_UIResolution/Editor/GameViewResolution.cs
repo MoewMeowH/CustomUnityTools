@@ -233,6 +233,9 @@ namespace HB.UIResolution.Editor
             return (string)api.BaseText.GetValue(size) == SlotName;
         }
 
+        /// <summary>메인 Game 뷰가 같은 자리의 다른 탭에 가려졌으면 앞으로 꺼낸다. 가려진 동안에는 그려지지 않아 찍을 수 없다 (6.3 실측).</summary>
+        internal static void Show() => MainGameView(RequireApi()).ShowTab();
+
         /// <summary>메인 Play 뷰가 Game 뷰면 그 창, 아니면(Device Simulator 등) null. 메인 뷰가 없으면 Game 뷰를 연다.</summary>
         private static EditorWindow TryMainGameView(Api api)
         {
