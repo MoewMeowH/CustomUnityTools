@@ -64,24 +64,43 @@ namespace HB.UIResolution.Flow
         internal bool Matches(Transform transform)
         {
             Transform t = transform;
-            for (int i = m_Segments.Length - 1; i >= 0; i--)
+            for (int end = m_Segments.Length; end > 0;)
             {
-                if (t == null || !MatchesSegment(m_Segments[i], t))
+                int used = t == null ? 0 : MatchName(t, end);
+                if (used == 0)
                     return false;
+                end -= used;
                 t = t.parent;
             }
             return true;
         }
 
         /// <summary>경로 앞부분은 보지 않고 마지막 이름만 같은가 (못 찾았을 때 비슷한 것을 알려 주는 용도).</summary>
-        internal bool MatchesLastName(Transform transform) => MatchesSegment(m_Segments[m_Segments.Length - 1], transform);
+        internal bool MatchesLastName(Transform transform) => MatchName(transform, m_Segments.Length) > 0;
 
-        private static bool MatchesSegment(in Segment segment, Transform t)
+        /// <summary><paramref name="end"/> 앞의 칸들이 이 오브젝트 이름이면 쓴 칸 수, 아니면 0. 이름에 <c>/</c>가 있으면(<c>열기/닫기</c>) 칸을 여럿 쓴다.</summary>
+        private int MatchName(Transform t, int end)
         {
             string name = Normalize(t.name);
-            if (name == segment.Name)
-                return true;
-            return segment.Index >= 0 && name == segment.IndexedName && IndexAmongSameName(t, name) == segment.Index;
+            string last = name;
+            int used = 1;
+            if (name.IndexOf('/') >= 0)
+            {
+                string[] parts = name.Split('/');
+                used = parts.Length;
+                if (used > end)
+                    return 0;
+                for (int i = 0; i < used - 1; i++)
+                {
+                    if (parts[i].Trim() != m_Segments[end - used + i].Name)
+                        return 0;
+                }
+                last = parts[used - 1].Trim();
+            }
+            Segment segment = m_Segments[end - 1];
+            if (last == segment.Name)
+                return used;
+            return segment.Index >= 0 && last == segment.IndexedName && IndexAmongSameName(t, name) == segment.Index ? used : 0;
         }
 
         private static int IndexAmongSameName(Transform t, string name)

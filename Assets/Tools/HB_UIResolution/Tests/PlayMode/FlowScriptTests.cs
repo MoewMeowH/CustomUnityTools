@@ -158,6 +158,34 @@ namespace HB.UIResolution.Tests
         }
 
         [Test]
+        public void Path_NameWithSlash_MatchesAsWritten()
+        {
+            Transform bar = Create("Bar", Create("Canvas"));
+            Transform toggle = Create("열기/닫기", bar);
+            Transform icon = Create("Icon", toggle);
+            Assert.IsTrue(FlowPath.Parse("열기/닫기").Matches(toggle));
+            Assert.IsTrue(FlowPath.Parse("Canvas/Bar/열기/닫기").Matches(toggle));
+            Assert.IsTrue(FlowPath.Parse("열기/닫기/Icon").Matches(icon));
+            Assert.IsFalse(FlowPath.Parse("닫기").Matches(toggle));
+            Assert.IsFalse(FlowPath.Parse("Foo/열기/닫기").Matches(toggle));
+            Assert.IsTrue(FlowPath.Parse("Foo/열기/닫기").MatchesLastName(toggle));
+            Assert.AreEqual("Canvas/Bar/열기/닫기/Icon", FlowPath.Describe(icon));
+        }
+
+        [Test]
+        public void Path_NameWithSlash_CanBeNumberedAndSpaced()
+        {
+            Transform bar = Create("Bar");
+            Transform first = Create("On / Off", bar);
+            Transform second = Create("On / Off(Clone)", bar);
+            string path = FlowPath.Describe(second);
+            Assert.AreEqual("\"Bar/On / Off[1]\"", path);
+            FlowPath parsed = ParseOk("tap " + path).Steps[0].Path;
+            Assert.IsTrue(parsed.Matches(second));
+            Assert.IsFalse(parsed.Matches(first));
+        }
+
+        [Test]
         public void Path_NameWithBrackets_MatchesAsWritten()
         {
             Transform slot = Create("Slot[3]");
