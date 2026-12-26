@@ -26,16 +26,29 @@ namespace HB.UIResolution.Flow
         public string ShotName;
     }
 
+    /// <summary>잘못된 줄 하나.</summary>
+    internal sealed class FlowError
+    {
+        /// <summary>파일의 줄 번호 (1부터). 파일 전체가 문제면 0.</summary>
+        public int Line;
+        public string Source;
+        public string Message;
+
+        public override string ToString() => Line == 0 ? Message : $"{Line}번째 줄 \"{Source}\": {Message}";
+    }
+
     /// <summary>플로우 파일(<c>*.qaflow</c>) 한 장. 한 줄에 할 일 하나, <c>#</c>으로 시작하는 줄은 주석.</summary>
     internal sealed class FlowScript
     {
         private const float k_DefaultTimeout = 10f;
 
         internal float TimeoutSeconds { get; private set; } = k_DefaultTimeout;
+        /// <summary>timeout을 적은 줄 번호. 없으면 0.</summary>
+        internal int TimeoutLine { get; private set; }
         internal List<FlowStep> Steps { get; } = new List<FlowStep>();
 
         /// <summary>잘못된 줄은 멈추지 않고 모두 <paramref name="errors"/>에 모은다. 하나라도 있으면 돌리지 않는다.</summary>
-        internal static FlowScript Parse(string text, List<string> errors)
+        internal static FlowScript Parse(string text, List<FlowError> errors)
         {
             var script = new FlowScript();
             var shotNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -47,11 +60,41 @@ namespace HB.UIResolution.Flow
                     continue;
                 string error = script.ParseLine(line, i + 1, shotNames);
                 if (error != null)
-                    errors.Add($"{i + 1}번째 줄 \"{line}\": {error}");
+                    errors.Add(new FlowError { Line = i + 1, Source = line, Message = error });
             }
             if (errors.Count == 0 && script.Steps.Count == 0)
-                errors.Add("할 일이 한 줄도 없다.");
+                errors.Add(new FlowError { Message = "할 일이 한 줄도 없다." });
             return script;
+        }
+
+        /// <summary>할 일 하나를 파일에 적는 한 줄로. <paramref name="target"/>은 경로 (Shot은 이름), <paramref name="value"/>는 Text의 글자 · Shot의 봐줄 것.</summary>
+        internal static string Format(FlowCommand command, string target, string value = "")
+        {
+            string word = command.ToString().ToLowerInvariant();
+            switch (command)
+            {
+                case FlowCommand.Shot:
+                    return value.Length == 0 ? $"{word} {target}" : $"{word} {target} | {value}";
+                case FlowCommand.Text:
+                    // 앞뒤 빈칸과 글자에 원래 있는 큰따옴표가 읽을 때 떨어지지 않게 감싼다.
+                    bool wrap = value != value.Trim() || Unquote(value) != value;
+                    return $"{word} {QuotePath(target)} = {(wrap ? $"\"{value}\"" : value)}".TrimEnd();
+                default:
+                    return $"{word} {QuotePath(target)}".TrimEnd();
+            }
+        }
+
+        private static string QuotePath(string path)
+        {
+            path = path.Trim();
+            if (path.Length > 0 && path[0] == '"')
+                return path;
+            foreach (char c in path)
+            {
+                if (char.IsWhiteSpace(c))
+                    return "\"" + path + "\"";
+            }
+            return path;
         }
 
         private string ParseLine(string line, int number, HashSet<string> shotNames)
@@ -66,6 +109,7 @@ namespace HB.UIResolution.Flow
                     if (!float.TryParse(rest, NumberStyles.Float, CultureInfo.InvariantCulture, out float seconds) || !(seconds > 0f) || float.IsInfinity(seconds))
                         return "timeout 뒤에는 0보다 큰 초를 적는다.";
                     TimeoutSeconds = seconds;
+                    TimeoutLine = number;
                     return null;
                 case "wait":
                     step.Command = FlowCommand.Wait;

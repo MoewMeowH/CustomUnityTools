@@ -31,13 +31,6 @@ namespace HB.UIResolution.Tests
         private FlowRunner m_Runner;
         private Mouse m_Mouse;
 
-        /// <summary>누르는 순간(떼기 전에) 창을 여는 버튼.</summary>
-        private sealed class OpenOnDown : MonoBehaviour, IPointerDownHandler
-        {
-            public GameObject Target;
-            public void OnPointerDown(PointerEventData eventData) => Target.SetActive(true);
-        }
-
         [SetUp]
         public void SetUp()
         {
@@ -98,7 +91,7 @@ namespace HB.UIResolution.Tests
 
         private void Run(string text)
         {
-            var errors = new List<string>();
+            var errors = new List<FlowError>();
             FlowScript script = FlowScript.Parse(text, errors);
             Assert.IsEmpty(errors);
             m_Runner = FlowRunner.Run(script, (step, isFailure, done) =>
@@ -286,7 +279,7 @@ namespace HB.UIResolution.Tests
         public IEnumerator Button_CoveredByItsOwnPress_CountsAsTapped()
         {
             RectTransform opener = Panel("Opener", m_Gold.transform.parent, new Vector2(0.3f, 0.3f), new Vector2(0.7f, 0.4f));
-            opener.gameObject.AddComponent<OpenOnDown>().Target = m_Popup.gameObject;
+            opener.gameObject.AddComponent<DownAction>().OnDown = () => m_Popup.gameObject.SetActive(true);
             yield return RunToEnd("tap Opener\nwait ShopPopup");
             AssertPassed();
         }

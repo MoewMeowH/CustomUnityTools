@@ -229,7 +229,7 @@ namespace HB.UIResolution.Flow
         }
 
         /// <summary>줄바꿈을 플로우 파일에 적는 꼴(<c>\n</c> 두 글자)로 바꾼다. 실패 이유에 나온 글자를 그대로 옮겨 쓸 수 있다.</summary>
-        private static string OneLine(string text) => text.Replace("\r", string.Empty).Replace("\n", "\\n");
+        internal static string OneLine(string text) => text.Replace("\r", string.Empty).Replace("\n", "\\n");
 
         private string CheckTap(RectTransform rt)
         {

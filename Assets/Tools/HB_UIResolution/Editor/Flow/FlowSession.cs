@@ -32,13 +32,20 @@ namespace HB.UIResolution.Editor.Flow
         private bool m_Started;
 
         internal static FlowSession Current { get; private set; }
+        /// <summary>마지막으로 시작한 것 (도는 중이거나 끝난 것). 스크립트를 다시 로드하면 null.</summary>
+        internal static FlowSession Latest { get; private set; }
 
         internal FlowReport Report => m_Report;
+        /// <summary>돌린 플로우 파일의 글.</summary>
+        internal string Text { get; }
+        /// <summary>지금 하는 줄 번호. 시작 전이거나 끝났으면 0.</summary>
+        internal int CurrentLine => m_Runner == null || m_Runner.CurrentStep == null ? 0 : m_Runner.CurrentStep.line;
         internal string Folder { get; }
         internal bool IsDone { get; private set; }
 
-        private FlowSession(string file, FlowScript script, Vector2Int? size)
+        private FlowSession(string file, string text, FlowScript script, Vector2Int? size)
         {
+            Text = text;
             m_Script = script;
             m_Size = size;
             Folder = Path.Combine(ProjectRoot, "UIResolutionResults", "flows", $"{Path.GetFileNameWithoutExtension(file)}_{DateTime.Now:yyyyMMdd_HHmmss_fff}");
@@ -59,8 +66,9 @@ namespace HB.UIResolution.Editor.Flow
             string path = Path.GetFullPath(Path.Combine(ProjectRoot, file));
             if (!File.Exists(path))
                 return Refuse(FileNotFoundCode, $"플로우 파일이 없다: {path}", out code, out error);
-            var problems = new List<string>();
-            FlowScript script = FlowScript.Parse(File.ReadAllText(path), problems);
+            string text = File.ReadAllText(path);
+            var problems = new List<FlowError>();
+            FlowScript script = FlowScript.Parse(text, problems);
             if (problems.Count > 0)
                 return Refuse(InvalidFlowCode, string.Join(" / ", problems), out code, out error);
             if (!TryParseSize(size, out Vector2Int? parsedSize))
@@ -77,7 +85,7 @@ namespace HB.UIResolution.Editor.Flow
             if (parsedSize.HasValue && GameViewResolution.IsActive)
                 return Refuse("size_busy", "앞 실행이 바꾼 Game 뷰 크기가 남아 있다. HB_UIResolution 창의 [Game 뷰 사이즈 정리]를 먼저 누른다.", out code, out error);
 
-            session = new FlowSession(path, script, parsedSize);
+            session = new FlowSession(path, text, script, parsedSize);
             session.Begin();
             code = error = null;
             return true;
@@ -104,6 +112,7 @@ namespace HB.UIResolution.Editor.Flow
 
         private void Begin()
         {
+            FlowRecorder.Close(); // 가상 터치까지 기록하지 않게
             GameViewResolution.Show();
             Directory.CreateDirectory(Folder);
             // 창이 뒤에 있으면 프레임이 멈춰 첫 화면조차 그려지지 않는다. 실행기(FlowInput)가 켜기 전부터 필요하다.
@@ -125,7 +134,7 @@ namespace HB.UIResolution.Editor.Flow
                     GameViewResolution.End();
                 throw;
             }
-            Current = this;
+            Current = Latest = this;
             CaptureRunner.IsFlowRunning = true;
             EditorApplication.update += OnUpdate;
             EditorApplication.playModeStateChanged += OnPlayModeChanged;
@@ -170,6 +179,7 @@ namespace HB.UIResolution.Editor.Flow
                 }
                 m_Started = true;
                 m_Runner = FlowRunner.Run(m_Script, Capture);
+                m_Report.steps = m_Runner.Results;
                 return;
             }
             if (m_Runner == null)
@@ -240,7 +250,6 @@ namespace HB.UIResolution.Editor.Flow
             {
                 m_Report.width = m_Runner.ScreenSize.x;
                 m_Report.height = m_Runner.ScreenSize.y;
-                m_Report.steps = m_Runner.Results;
                 m_Report.errors = m_Runner.Logs;
                 m_Report.errorCount = m_Runner.LogCount;
                 if (status == FlowReport.Aborted && m_Runner.CurrentStep != null)

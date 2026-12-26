@@ -5,7 +5,7 @@ uGUI가 여러 세로 화면(폰 · 태블릿 · 폴더블)에서 제대로 나�
 Play 모드에서 게임에 들어간 뒤 [찍기]를 누르면, 정해 둔 화면마다 UI를 하나씩 열고 스크린샷 · 레이아웃 JSON · 자동 힌트를 남깁니다.
 결과는 뷰어 창에서 격자로 보고 항목마다 OK · 문제 · 메모를 남기며(git에 커밋하는 확인 상태), 문제만 골라 HTML로 내보내 공유합니다.
 
-누르고 넘어가며 확인할 때는 **플로우**를 씁니다 — 텍스트 파일에 적은 순서대로 버튼을 누르고 · 기다리고 · 글자를 확인하고 · 찍습니다 (아래 "플로우").
+누르고 넘어가며 확인할 때는 **플로우**를 씁니다 — 텍스트 파일에 적은 순서대로 버튼을 누르고 · 기다리고 · 글자를 확인하고 · 찍습니다. 게임을 눌러 가며 만들고 그 자리에서 재생하는 창이 있습니다 (아래 "플로우").
 
 ---
 
@@ -85,7 +85,7 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_UIResolut
 
 ## 플로우 (정해 둔 순서대로 눌러 보기)
 
-`*.qaflow` 파일 하나를 Play 모드에서 끝까지 돌리고 결과를 폴더로 남깁니다. Input System 패키지(1.4 이상)와 `InputSystemUIInputModule`을 쓰는 uGUI 프로젝트에서 돕니다. 부르는 방법은 지금은 Unity CLI(`com.unity.pipeline`)뿐입니다.
+`*.qaflow` 파일 하나를 Play 모드에서 끝까지 돌리고 결과를 폴더로 남깁니다. Input System 패키지(1.4 이상)와 `InputSystemUIInputModule`을 쓰는 uGUI 프로젝트에서 돕니다. *Tools → HB → UI Flow* 창(아래 "플로우 창")이나 Unity CLI(`com.unity.pipeline`)로 돌립니다.
 
 ```bash
 unity command uiresolution run_flow --file QA/shop_buy.qaflow --size 1080x2340
@@ -116,17 +116,36 @@ gone  ShopPopup
 - **결과**는 `UIResolutionResults/flows/<플로우>_<시각>/`의 `result.json`(줄마다 상태 · 걸린 시간 · 이유, 찍은 것 · 봐줄 것 · 힌트, 콘솔 오류)과 PNG입니다. 힌트는 위 "결과"와 같고 safe area는 검사하지 않습니다.
 - 도는 동안 실제 마우스 · 펜 · 터치를 끄고, 창이 뒤에 있어도 돌게 입력 설정과 `runInBackground`를 바꿉니다. `--size`를 주면 Game 뷰 크기도 바꿉니다. 끝 · 실패 · Play 종료 · 스크립트 다시 로드 · 에디터 종료 때 모두 되돌립니다. 되돌리지 못한 것은 `restoreWarnings`에 적힙니다.
 - 에디터가 일시정지되면 멈춥니다. Console의 *Error Pause*를 끄고 돌리세요.
-- 플로우가 도는 동안 같은 에디터에 보낸 다른 CLI 명령은 끝날 때까지 기다립니다. 도중에 멈추려면 명령을 Ctrl+C로 끊거나 Play를 끕니다. `--timeout`(기본 600초)으로 끊기면 CLI 답에는 이유가 없지만, 거기까지의 `result.json`은 결과 폴더에 남습니다.
+- 플로우가 도는 동안 같은 에디터에 보낸 다른 CLI 명령은 끝날 때까지 기다립니다. 도중에 멈추려면 창의 [■ 멈춤]을 누르거나, 명령을 Ctrl+C로 끊거나, Play를 끕니다. `--timeout`(기본 600초)으로 끊기면 CLI 답에는 이유가 없지만, 거기까지의 `result.json`은 결과 폴더에 남습니다.
 - 위의 해상도 [찍기]와는 함께 돌지 않습니다. 먼저 시작한 쪽이 끝난 뒤 시작합니다.
 - Device Simulator 창이 하나라도 열려 있으면 시작하지 않습니다 (Unity가 화면 찍을 때를 알려 주지 않습니다). 창을 닫거나 Game 뷰로 바꾸고 돌립니다.
 - Game 탭이 다른 탭에 가려져 있으면 시작할 때 앞으로 꺼냅니다. 도는 동안에는 가리지 마세요.
 - 실제로 누르는 것이니 결제 · 삭제처럼 되돌릴 수 없는 화면은 플로우에 넣지 마세요.
 - 예시: Package Manager의 Samples → *Example Flow*. 빈 씬의 오브젝트에 `ExampleFlowShop`을 붙이고 Play한 뒤 `shop_buy.qaflow`를 돌립니다.
 
+### 플로우 창 (눌러서 만들고 재생하기)
+
+*Tools → HB → UI Flow*. 플로우의 한 줄이 노드 하나입니다. Game 뷰와 나란히 두고 씁니다 (같은 창에 붙여 두고 Game 뷰를 최대화하면 Unity가 이 창을 닫으니, 그때는 떼어 둡니다). 저장하는 파일은 위의 `*.qaflow` 글 그대로라 메모장 · CLI와 섞어 써도 됩니다.
+
+1. Play를 켜고 [● 기록]을 누른 뒤 게임을 평소처럼 누릅니다. 누른 버튼이 `tap` 노드로 붙습니다. 게임은 그대로 반응합니다.
+2. 볼 곳에서 [+찍기]를 누르고 봐줄 것을 적습니다. [+글자 확인] · [+기다리기] · [+사라짐]은 누른 뒤 게임에서 요소를 하나 고릅니다 (고르는 동안 게임 UI는 눌리지 않습니다. 취소는 Esc).
+3. [▶ 재생]은 저장한 뒤 처음부터 돌립니다. 플로우가 시작하는 화면으로 게임을 돌려놓고 누르세요. 지금 하는 노드는 주황, 통과는 초록, 실패는 빨강과 이유로 보이고, 찍은 것과 힌트 개수가 노드에 붙습니다. 같은 파일을 CLI로 돌려도 똑같이 보입니다.
+
+- 새 노드는 고른 노드 뒤에, 고른 것이 없으면 맨 끝에 들어갑니다. 끌어서 다른 노드 사이에 놓으면 순서가 바뀌고, Delete로 지웁니다. Ctrl+Z로 되돌립니다. 선은 순서를 보여 주기만 합니다.
+- 경로는 그 순간 화면에서 하나만 맞는 가장 짧은 것으로 적습니다 (부모 이름까지 최소 두 칸). 목록의 순서가 바뀌는 화면이면 `이름[1]`처럼 순번이 붙은 경로를 확인하세요.
+- **적지 못하는 것**: 끌기(스크롤) · 누른 자리가 값이 되는 것(Slider · Scrollbar · 조이스틱) · 글자 입력 · 길게 누르기 · 두 손가락, uGUI가 아닌 것(3D 오브젝트 · UI Toolkit). 앞의 둘은 적지 못했다고 알립니다.
+- 재생은 누른 자리가 아니라 **가운데**를 누릅니다. 가운데가 가려진 것을 눌렀으면 기록할 때 알립니다.
+- 앞 줄과 경로가 같은 **다른** 요소를 누르면(같은 모양의 창이 잇따라 뜰 때) 기록할 때 알립니다. 재생할 때 앞 창이 늦게 사라지면 앞 것을 또 누를 수 있으니, 두 줄 사이에 새 창에만 있는 것을 기다리는 줄을 넣으세요.
+- 고르는 동안 막는 것은 uGUI 입력뿐입니다. 게임 코드가 입력을 직접 읽으면 그 누름은 게임에도 갑니다.
+- 파일의 주석 · 빈 줄은 그대로 남고, 주석은 바로 뒤 노드 위에 보입니다. 노드를 옮기거나 지워도 주석은 제자리에 있습니다.
+- 파일은 UTF-8로 읽고 씁니다. 다른 인코딩으로 저장된 파일은 열지 않고 알립니다.
+- 밖에서 파일을 고치면 다시 읽습니다. 창에도 저장 안 한 것이 있으면 어느 쪽을 쓸지 고릅니다.
+
 ## 주의
 
 - **Unity internal API를 씁니다** (Game 뷰 사이즈, Device Simulator). Unity 버전을 올린 뒤 EditMode 테스트 `ReflectionTargets_AllFound` 두 개를 돌려 보세요.
 - **Game 뷰 사이즈 목록은 사용자 전역 파일입니다** (`%APPDATA%/Unity/Editor-5.x/Preferences/GameViewSizes.asset`). `HB_UIResolution` 슬롯 하나만 쓰고 끝날 때 지웁니다. 남았으면 창의 [Game 뷰 사이즈 정리].
+- 플로우 창은 Unity가 실험적이라고 표시한 GraphView(`UnityEditor.Experimental.GraphView`)로 만들었습니다.
 - Play 종료 · 스크립트 다시 로드 · 에디터 종료로 멈추면 화면 · 언어를 되돌리고 멈춥니다. 다시 로드 뒤 자동으로 이어 하지 않습니다.
 - `HB.UIResolution.CaptureHost` · `HB.UIResolution.Flow` 어셈블리는 Play 중에 도는 컴포넌트용입니다 (`UNITY_EDITOR` 제약 — 빌드에 들어가지 않음).
 
@@ -138,4 +157,5 @@ gone  ShopPopup
 | `CapturePlanTests` · `HintEvaluatorTests` · `ResultWriterTests` | 예 | 계획 순서 · 키 · 입력 해시, 힌트 계산, 저장 · 이어 하기 검증 |
 | `ReviewLogicTests` · `ReviewStoreTests` · `HtmlExporterTests` | 예 | 레이아웃 지문 · 실효 상태, 확인 파일 저장 · 합치기, HTML 범위 · 이스케이프 |
 | `FlowScriptTests` · `FlowRunnerTests` (PlayMode) | 예 | 플로우 읽기 · 경로 비교, 코드로 만든 상점에서 끝까지 · 보임 판정과 실패 이유 · 누르기 타이밍 · 입력 설정 되돌리기 |
+| `FlowDocumentTests` · `FlowRecorderTests` (PlayMode) | 예 | 줄을 넣기 · 옮기기 · 지우기 뒤 주석 · 줄 끝이 그대로인지, 가상 마우스로 기록 · 고르기, 기록한 플로우가 그대로 재생되는지 |
 | `SetThenEnd_RestoresSelectionAndRemovesSlot` | 아니요 (`[Explicit]`) | Game 뷰 전환 뒤 원래 사이즈 · 슬롯 목록으로 돌아오는지 (전역 사이즈 파일을 잠깐 바꿈) |

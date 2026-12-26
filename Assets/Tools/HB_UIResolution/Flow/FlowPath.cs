@@ -151,22 +151,28 @@ namespace HB.UIResolution.Flow
         /// <summary>실패 설명에 적는 전체 경로. 같은 이름 형제가 있으면 순번을 붙이고 빈칸이 있으면 큰따옴표로 감싸, 그대로 플로우에 옮겨 쓸 수 있다.</summary>
         internal static string Describe(Transform t)
         {
-            var parts = new List<string>(8);
-            for (; t != null; t = t.parent)
-            {
-                string name = Normalize(t.name);
-                if (HasSameNameSibling(t, name))
-                    name += "[" + IndexAmongSameName(t, name) + "]";
-                parts.Add(name);
-            }
-            parts.Reverse();
-            string path = string.Join("/", parts);
+            string path = string.Join("/", Names(t, true));
             foreach (char c in path)
             {
                 if (char.IsWhiteSpace(c))
                     return "\"" + path + "\"";
             }
             return path;
+        }
+
+        /// <summary>맨 위부터 이 오브젝트까지의 이름. <paramref name="indexed"/>면 같은 이름 형제가 있는 것에 순번을 붙인다.</summary>
+        internal static List<string> Names(Transform t, bool indexed)
+        {
+            var names = new List<string>(8);
+            for (; t != null; t = t.parent)
+            {
+                string name = Normalize(t.name);
+                if (indexed && HasSameNameSibling(t, name))
+                    name += "[" + IndexAmongSameName(t, name) + "]";
+                names.Add(name);
+            }
+            names.Reverse();
+            return names;
         }
 
         private static bool HasSameNameSibling(Transform t, string name)

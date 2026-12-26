@@ -12,6 +12,8 @@ namespace HB.UIResolution.Flow
     internal sealed class FlowTargetFinder
     {
         private const int k_MaxListed = 5;
+        /// <summary>플로우 파일의 경로에 적을 수 없는 글자.</summary>
+        private static readonly char[] s_Unwritable = { '"', '\r', '\n' };
 
         private readonly List<RectTransform> m_Rects = new List<RectTransform>(256);
         private readonly List<RectTransform> m_Found = new List<RectTransform>(4);
@@ -40,6 +42,42 @@ namespace HB.UIResolution.Flow
                 return found[0];
             reason = found.Count == 0 ? "화면에 없다" : $"{found.Count}개가 맞는다 — 경로를 더 길게 적거나 이름[n]으로 고른다: {List(found)}";
             return null;
+        }
+
+        /// <summary>
+        /// 지금 화면에서 이 요소 하나만 맞는 가장 짧은 경로. 알아보기 쉽게 부모 이름까지는 늘 넣고, 순번은 없으면 안 될 때만 붙인다.
+        /// 하나로 고를 수 없으면 null.
+        /// </summary>
+        internal string ShortestPath(RectTransform rt)
+        {
+            CollectRects(false);
+            return ShortestPath(rt, FlowPath.Names(rt, false)) ?? ShortestPath(rt, FlowPath.Names(rt, true));
+        }
+
+        private string ShortestPath(RectTransform rt, List<string> names)
+        {
+            for (int start = Mathf.Max(0, names.Count - 2); start >= 0; start--)
+            {
+                string text = string.Join("/", names.GetRange(start, names.Count - start));
+                if (text.IndexOfAny(s_Unwritable) >= 0)
+                    return null;
+                FlowPath path = FlowPath.Parse(text);
+                if (path != null && IsOnlyMatch(path, rt))
+                    return text;
+            }
+            return null;
+        }
+
+        private bool IsOnlyMatch(FlowPath path, RectTransform rt)
+        {
+            if (!path.Matches(rt) || !IsShown(rt))
+                return false;
+            foreach (RectTransform other in m_Rects)
+            {
+                if (other != rt && path.Matches(other) && IsShown(other))
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>화면에 없던 까닭을 비활성 요소까지 훑어 설명한다. 느려서 실패했을 때만 부른다.</summary>
@@ -126,20 +164,81 @@ namespace HB.UIResolution.Flow
                 return false;
             }
 
-            m_Hits.Clear();
-            eventSystem.RaycastAll(new PointerEventData(eventSystem) { position = position }, m_Hits);
-            if (m_Hits.Count == 0)
+            GameObject top = TopHit(position);
+            if (top == null)
             {
                 reason = "그 자리에 눌리는 UI가 없다 (raycastTarget · CanvasGroup blocksRaycasts · 스크롤 밖을 본다)";
                 return false;
             }
-            GameObject top = m_Hits[0].gameObject;
             if (HandlerOf(top) != handler)
             {
                 reason = $"다른 것에 가려졌다 — 맨 위: {FlowPath.Describe(top.transform)}";
                 return false;
             }
             return true;
+        }
+
+        /// <summary>이 자리를 누르면 맨 위에서 맞는 것 (<paramref name="except"/>는 없는 셈 친다). 없으면 null.</summary>
+        internal GameObject TopHit(Vector2 position, GameObject except = null)
+        {
+            m_Hits.Clear();
+            EventSystem eventSystem = EventSystem.current;
+            if (eventSystem == null)
+                return null;
+            eventSystem.RaycastAll(new PointerEventData(eventSystem) { position = position }, m_Hits);
+            foreach (RaycastResult hit in m_Hits)
+            {
+                if (hit.gameObject != except)
+                    return hit.gameObject;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 이 자리에 그려진 것 중 맨 위. 글자는 raycastTarget이 꺼진 것이 많아 <see cref="TopHit"/>로는 못 찾는다.
+        /// <paramref name="textOnly"/>면 글자가 있는 TMP_Text · Text만 본다. 없으면 null.
+        /// </summary>
+        internal RectTransform TopDrawn(Vector2 position, bool textOnly)
+        {
+            CollectRects(false);
+            var point = new Rect(position, Vector2.one);
+            Graphic top = null;
+            foreach (RectTransform rt in m_Rects)
+            {
+                if (!rt.TryGetComponent(out Graphic graphic) || !graphic.isActiveAndEnabled || graphic.canvas == null)
+                    continue;
+                if (textOnly && !(TryReadText(rt, out _, out string text) && !string.IsNullOrWhiteSpace(text)))
+                    continue;
+                if (DrawnAlpha(rt) > 0.001f && ScreenRect(rt).Contains(position) && IsShown(rt, point) && (top == null || IsDrawnAbove(graphic, top)))
+                    top = graphic;
+            }
+            return top == null ? null : top.rectTransform;
+        }
+
+        /// <summary><paramref name="cover"/>가 이 요소보다 위에 불투명하게 그려지는가. 그림 속의 투명한 부분은 알 수 없다.</summary>
+        internal static bool IsCovered(RectTransform rt, GameObject cover) =>
+            cover != null && cover.TryGetComponent(out Graphic above) && rt.TryGetComponent(out Graphic graphic) &&
+            DrawnAlpha(above.rectTransform) > 0.99f && IsDrawnAbove(above, graphic);
+
+        /// <summary>EventSystem이 맞은 것을 줄 세우는 차례와 같다.</summary>
+        private static bool IsDrawnAbove(Graphic a, Graphic b)
+        {
+            Canvas rootA = a.canvas.rootCanvas, rootB = b.canvas.rootCanvas;
+            bool overlay = rootA.renderMode == RenderMode.ScreenSpaceOverlay;
+            if (overlay != (rootB.renderMode == RenderMode.ScreenSpaceOverlay))
+                return overlay;
+            int order = 0;
+            if (!overlay && rootA.worldCamera != null && rootB.worldCamera != null)
+                order = rootA.worldCamera.depth.CompareTo(rootB.worldCamera.depth);
+            if (order == 0)
+                order = SortingLayer.GetLayerValueFromID(a.canvas.sortingLayerID).CompareTo(SortingLayer.GetLayerValueFromID(b.canvas.sortingLayerID));
+            if (order == 0)
+                order = a.canvas.sortingOrder.CompareTo(b.canvas.sortingOrder);
+            if (order == 0)
+                order = rootA.renderOrder.CompareTo(rootB.renderOrder);
+            if (order == 0)
+                order = a.depth.CompareTo(b.depth);
+            return order > 0;
         }
 
         internal static GameObject HandlerOf(GameObject go)
@@ -189,9 +288,11 @@ namespace HB.UIResolution.Flow
             }
         }
 
-        private bool IsShown(RectTransform rt)
+        private bool IsShown(RectTransform rt) => IsShown(rt, ScreenRect(rt));
+
+        /// <summary><paramref name="screen"/>은 이 요소에서 볼 화면 자리 (전체 또는 한 점).</summary>
+        private bool IsShown(RectTransform rt, Rect screen)
         {
-            Rect screen = ScreenRect(rt);
             float alpha = 1f;
             bool useGroups = true;
             // 크기 없이 자식만 담는 부모는 마스크로 자를 것이 없다.

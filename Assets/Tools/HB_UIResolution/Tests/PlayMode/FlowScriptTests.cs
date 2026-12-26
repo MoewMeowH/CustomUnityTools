@@ -22,7 +22,7 @@ namespace HB.UIResolution.Tests
 
         private static FlowScript ParseOk(string text)
         {
-            var errors = new List<string>();
+            var errors = new List<FlowError>();
             FlowScript script = FlowScript.Parse(text, errors);
             Assert.IsEmpty(errors);
             return script;
@@ -30,10 +30,10 @@ namespace HB.UIResolution.Tests
 
         private static string ParseError(string text)
         {
-            var errors = new List<string>();
+            var errors = new List<FlowError>();
             FlowScript.Parse(text, errors);
             Assert.AreEqual(1, errors.Count, string.Join("\n", errors));
-            return errors[0];
+            return errors[0].ToString();
         }
 
         private Transform Create(string name, Transform parent = null)
@@ -87,11 +87,11 @@ namespace HB.UIResolution.Tests
         [Test]
         public void Parse_ReportsAllWrongLines_WithNumbers()
         {
-            var errors = new List<string>();
+            var errors = new List<FlowError>();
             FlowScript.Parse("click A\ntap B\nshot", errors);
             Assert.AreEqual(2, errors.Count);
-            StringAssert.StartsWith("1번째 줄", errors[0]);
-            StringAssert.StartsWith("3번째 줄", errors[1]);
+            StringAssert.StartsWith("1번째 줄", errors[0].ToString());
+            StringAssert.StartsWith("3번째 줄", errors[1].ToString());
         }
 
         [Test]
