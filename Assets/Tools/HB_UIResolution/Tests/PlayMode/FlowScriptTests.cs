@@ -4,6 +4,7 @@ using HB.UIResolution.Flow;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 namespace HB.UIResolution.Tests
 {
@@ -44,15 +45,22 @@ namespace HB.UIResolution.Tests
             return go.transform;
         }
 
+        private Text CreateText(string value, Transform parent)
+        {
+            var text = Create("Text", parent).gameObject.AddComponent<Text>();
+            text.text = value;
+            return text;
+        }
+
         [Test]
         public void Parse_ReadsEveryCommand_AndKeepsLineNumbers()
         {
-            FlowScript script = ParseOk("# 상점\r\ntimeout 2.5\r\n\r\nwait  Lobby/Shop\r\ntap Lobby/Shop\r\nshot shop_open | 이름 | 가격\r\ntext Lobby/Gold = 1,000 = G\r\ngone Shop\r\nshot last");
+            FlowScript script = ParseOk("# 상점\r\ntimeout 2.5\r\n\r\nwait  Lobby/Shop\r\ntap Lobby/Shop\r\nshot shop_open | 이름 | 가격\r\ntext Lobby/Gold = 1,000 = G\r\ngone Shop\r\nshot last\r\nscroll Shop/Cell");
             Assert.AreEqual(2.5f, script.TimeoutSeconds);
             CollectionAssert.AreEqual(
-                new[] { FlowCommand.Wait, FlowCommand.Tap, FlowCommand.Shot, FlowCommand.Text, FlowCommand.Gone, FlowCommand.Shot },
+                new[] { FlowCommand.Wait, FlowCommand.Tap, FlowCommand.Shot, FlowCommand.Text, FlowCommand.Gone, FlowCommand.Shot, FlowCommand.Scroll },
                 script.Steps.Select(s => s.Command));
-            CollectionAssert.AreEqual(new[] { 4, 5, 6, 7, 8, 9 }, script.Steps.Select(s => s.Line));
+            CollectionAssert.AreEqual(new[] { 4, 5, 6, 7, 8, 9, 10 }, script.Steps.Select(s => s.Line));
             Assert.AreEqual("Lobby/Shop", script.Steps[1].Path.Text);
             Assert.AreEqual("shop_open", script.Steps[2].ShotName);
             Assert.AreEqual("이름 | 가격", script.Steps[2].Value);
@@ -73,6 +81,8 @@ namespace HB.UIResolution.Tests
         [TestCase("click Shop", "모르는 말")]
         [TestCase("tap", "경로가 없다")]
         [TestCase("tap Shop//Buy", "빈 이름")]
+        [TestCase("scroll", "경로가 없다")]
+        [TestCase("scroll List/Cell{메시지 42}", "큰따옴표로 감싼다")]
         [TestCase("tap Buy Button", "큰따옴표로 감싼다")]
         [TestCase("tap \"Buy Button", "닫히지 않았다")]
         [TestCase("text Gold 900", "text 경로 = 값")]
@@ -190,6 +200,66 @@ namespace HB.UIResolution.Tests
         {
             Transform slot = Create("Slot[3]");
             Assert.IsTrue(FlowPath.Parse("Slot[3]").Matches(slot));
+            Transform labeled = Create("Slot{구매}");
+            Assert.IsTrue(FlowPath.Parse("Slot{구매}").Matches(labeled));
+            Assert.IsTrue(FlowPath.Parse("Slot{}").Matches(Create("Slot{}")));
+            Assert.IsTrue(FlowPath.Parse("Slot{A/B").Matches(Create("Slot{A/B")));
+        }
+
+        [Test]
+        public void Path_Label_PicksCellByTextInside()
+        {
+            Transform list = Create("List");
+            Transform first = Create("Cell(Clone)", list), second = Create("Cell(Clone)", list);
+            CreateText("1일차", first);
+            Text day = CreateText("2일차", Create("Header", second));
+            Transform claim = Create("Claim", second);
+            CreateText("받기", claim);
+            Assert.IsTrue(FlowPath.Parse("List/Cell{2일차}").Matches(second));
+            Assert.IsFalse(FlowPath.Parse("List/Cell{2일차}").Matches(first));
+            Assert.IsFalse(FlowPath.Parse("List/Cell{2일}").Matches(second));
+            Assert.IsTrue(FlowPath.Parse("Cell(Clone){2일차}/Claim").Matches(claim));
+            Assert.IsTrue(FlowPath.Parse("Cell{2일차}/Claim{받기}").Matches(claim));
+            Assert.IsFalse(FlowPath.Parse("Cell{1일차}/Claim{받기}").Matches(claim));
+
+            // 칸을 돌려쓰면 순번은 그대로고 글자만 바뀐다.
+            day.text = "9일차";
+            Assert.IsFalse(FlowPath.Parse("List/Cell{2일차}").Matches(second));
+            Assert.IsTrue(FlowPath.Parse("List/Cell{9일차}").Matches(second));
+            day.enabled = false;
+            Assert.IsFalse(FlowPath.Parse("List/Cell{9일차}").Matches(second));
+        }
+
+        [TestCase("입장 1/3")]
+        [TestCase("{주의} 소모/획득")]
+        [TestCase("a}b/c")]
+        [TestCase("첫 줄\n둘째 줄")]
+        [TestCase(" 앞뒤 빈칸 ")]
+        public void Path_Label_KeepsSpecialCharacters(string value)
+        {
+            Transform cell = Create("Cell", Create("List"));
+            CreateText(value, cell);
+            Transform button = Create("Go", cell);
+            string line = FlowScript.Format(FlowCommand.Scroll, "List/Cell{" + FlowRunner.OneLine(value) + "}/Go");
+            FlowStep step = ParseOk(line).Steps[0];
+            Assert.IsTrue(step.Path.Matches(button), line);
+            Assert.AreEqual(3, step.Path.Count);
+            Assert.AreEqual(line, FlowScript.Format(FlowCommand.Scroll, step.Path.Text));
+        }
+
+        [Test]
+        public void Path_PartOfPath_CanIgnoreIndexAndLabel()
+        {
+            Transform content = Create("Content", Create("List"));
+            Transform cell = Create("Cell(Clone)", content);
+            CreateText("1", cell);
+            FlowPath path = FlowPath.Parse("List/Content/Cell{9}/Claim");
+            Assert.IsTrue(path.Matches(cell, 3, true));
+            Assert.IsFalse(path.Matches(cell, 3, false));
+            Assert.IsTrue(path.Matches(content, 2, false));
+            Assert.IsFalse(path.Matches(content, 3, true));
+            Assert.IsTrue(FlowPath.Parse("Cell[7]").MatchesLastName(cell));
+            Assert.IsTrue(FlowPath.Parse("Foo/Cell{9}").MatchesLastName(cell));
         }
     }
 }

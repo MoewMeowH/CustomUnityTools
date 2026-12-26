@@ -9,6 +9,7 @@ namespace HB.UIResolution.Flow
         Wait,
         Gone,
         Tap,
+        Scroll,
         Text,
         Shot,
     }
@@ -120,6 +121,9 @@ namespace HB.UIResolution.Flow
                 case "tap":
                     step.Command = FlowCommand.Tap;
                     break;
+                case "scroll":
+                    step.Command = FlowCommand.Scroll;
+                    break;
                 case "text":
                     step.Command = FlowCommand.Text;
                     break;
@@ -127,7 +131,7 @@ namespace HB.UIResolution.Flow
                     step.Command = FlowCommand.Shot;
                     return AddShot(step, rest, shotNames);
                 default:
-                    return $"모르는 말 \"{word}\" (wait · gone · tap · text · shot · timeout)";
+                    return $"모르는 말 \"{word}\" (wait · gone · tap · scroll · text · shot · timeout)";
             }
 
             string error = ReadPath(rest, out step.Path, out string tail);
@@ -141,7 +145,7 @@ namespace HB.UIResolution.Flow
             }
             else if (tail.Length > 0)
             {
-                return "경로 뒤에 남는 글이 있다. 이름에 빈칸이 있으면 큰따옴표로 감싼다.";
+                return "경로 뒤에 남는 글이 있다. 이름 · 글자에 빈칸이 있으면 경로 전체를 큰따옴표로 감싼다.";
             }
             Steps.Add(step);
             return null;

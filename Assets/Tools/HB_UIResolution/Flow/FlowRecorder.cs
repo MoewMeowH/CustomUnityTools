@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -8,20 +9,29 @@ using UnityEngine.UI;
 namespace HB.UIResolution.Flow
 {
     /// <summary>
-    /// Play 중에 사람이 누른 버튼을 경로로 알려 주고(<see cref="IsRecording"/>), 글자 · 요소를 하나 고르게 한다(<see cref="BeginPick"/>).
+    /// Play 중에 사람이 누른 버튼과 끌어 움직인 목록을 경로로 알려 주고(<see cref="IsRecording"/>), 글자 · 요소를 하나 고르게 한다(<see cref="BeginPick"/>).
     /// 입력이 갱신된 직후, 게임 UI가 그 입력을 처리하기 전에 읽는다 — 누르는 순간 사라지는 버튼은 나중에 읽으면 이미 없다 (6000.3 · 7000.0 실측).
     /// </summary>
     [AddComponentMenu("")]
     internal sealed class FlowRecorder : MonoBehaviour
     {
+        internal const string ByOrderNotice = "적었지만 칸을 순번으로 골랐다 (하나로 고를 글자가 없다). 목록이 칸을 돌려쓰면 재생할 때 다른 칸을 고를 수 있다";
+
         private readonly FlowTargetFinder m_Finder = new FlowTargetFinder();
+        private FlowScrollWatcher m_Scrolls;
+        /// <summary>게임 루프에서 읽어 둔 화면 크기. 에디터 창의 단추에서 읽으면 그 창의 크기가 나온다 (6000.3 · 7000.0 실측).</summary>
+        private Vector2 m_ScreenSize;
+        private bool m_IsRecording;
 
         // 누르고 있는 동안
         private bool m_IsDown;
         private Vector2 m_DownPosition;
+        private GameObject m_Top;
         private GameObject m_Pressed;
         private string m_PressedPath;
+        private bool m_IsPressedByOrder;
         private string m_PressedWarning;
+        private FlowList m_PressedList;
         private bool m_ReactsOnDown;
         private GameObject m_DragHandler;
 
@@ -31,18 +41,30 @@ namespace HB.UIResolution.Flow
 
         // 고르는 동안 게임 UI를 막는다. 고른 손을 뗀 뒤 게임 UI가 그 입력까지 처리하면 치운다.
         private FlowBlocker m_Blocker;
-        private bool m_PickText;
+        private FlowCommand m_PickCommand;
 
         internal static FlowRecorder Current { get; private set; }
 
         /// <summary>누른 요소의 경로.</summary>
         internal event Action<string> Tapped;
+        /// <summary>목록을 움직여 보이게 한 칸의 경로와, 앞에 알린 스크롤과의 사이.</summary>
+        internal event Action<string, FlowScrollLine> Scrolled;
         /// <summary>고른 요소의 경로와 글자 (글자를 고르는 것이 아니면 null).</summary>
         internal event Action<string, string> Picked;
         /// <summary>적지 못한 까닭 · 조심할 점. 고르지 않고 끝나면 null (띄운 안내를 지운다).</summary>
         internal event Action<string> Noticed;
 
-        internal bool IsRecording { get; set; }
+        internal bool IsRecording
+        {
+            get => m_IsRecording;
+            set
+            {
+                string notice = value ? null : FinishScroll();
+                m_IsRecording = value;
+                Notice(notice);
+            }
+        }
+
         internal bool IsPicking { get; private set; }
 
         /// <summary>Play 모드에서만. 이미 있으면 그것을 준다.</summary>
@@ -63,6 +85,8 @@ namespace HB.UIResolution.Flow
                 DestroyImmediate(Current.gameObject);
         }
 
+        private void Awake() => m_Scrolls = new FlowScrollWatcher(m_Finder, OnScrolled);
+
         private void OnEnable() => InputSystem.onAfterUpdate += OnInput;
 
         private void OnDisable()
@@ -78,12 +102,38 @@ namespace HB.UIResolution.Flow
         {
             if (!IsPicking && !m_IsDown)
                 RemoveBlocker();
+            m_ScreenSize = new Vector2(Screen.width, Screen.height);
+            if (IsRecording)
+                Notice(m_Scrolls.Tick(m_IsDown));
         }
 
-        /// <summary>다음에 누르는 것 하나를 고른다. 그동안 게임 UI는 눌리지 않는다.</summary>
-        internal void BeginPick(bool text)
+        /// <summary>
+        /// 아직 구르는 목록이 있으면 지금 자리로 적는다. 에디터 창이 사이에 다른 줄을 넣기 전에 부른다.
+        /// 조심할 점이 있으면 돌려준다 — 넣을 줄을 다 넣은 뒤에 보인다.
+        /// </summary>
+        internal string FinishScroll() => FlowTargetFinder.WithScreenSize(m_ScreenSize, m_Scrolls.Finish);
+
+        private void OnScrolled(string path, FlowScrollLine kind)
         {
-            m_PickText = text;
+            if (kind != FlowScrollLine.Repeated)
+            {
+                m_LastTapped = null;
+                m_LastPath = null;
+            }
+            Scrolled?.Invoke(path, kind);
+        }
+
+        private void Notice(params string[] messages)
+        {
+            string message = string.Join("\n", messages.Where(each => each != null).Distinct());
+            if (message.Length > 0)
+                Noticed?.Invoke(message);
+        }
+
+        /// <summary>다음에 누르는 것 하나를 <paramref name="command"/> 줄에 쓸 것으로 고른다. 그동안 게임 UI는 눌리지 않는다.</summary>
+        internal void BeginPick(FlowCommand command)
+        {
+            m_PickCommand = command;
             IsPicking = true;
             if (m_Blocker == null)
                 m_Blocker = gameObject.AddComponent<FlowBlocker>();
@@ -110,6 +160,8 @@ namespace HB.UIResolution.Flow
                 return;
             if (IsPicking && Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
                 CancelPick();
+            if (Mouse.current != null && Mouse.current.scroll.ReadValue() != Vector2.zero)
+                Wheel(Mouse.current.position.ReadValue());
             Pointer pointer = Pointer.current;
             if (pointer == null)
                 return;
@@ -130,6 +182,16 @@ namespace HB.UIResolution.Flow
             }
         }
 
+        private void Wheel(Vector2 position)
+        {
+            if (!IsRecording || m_Blocker != null)
+                return;
+            GameObject top = m_Finder.TopHit(position);
+            GameObject handler = top == null ? null : ExecuteEvents.GetEventHandler<IScrollHandler>(top);
+            if (handler != null)
+                m_Scrolls.Begin(top, handler, false);
+        }
+
         private void Press(Vector2 position)
         {
             m_IsDown = true;
@@ -145,6 +207,7 @@ namespace HB.UIResolution.Flow
             if (!IsRecording || m_Blocker != null || top == null)
                 return;
 
+            m_Top = top;
             m_DragHandler = ExecuteEvents.GetEventHandler<IDragHandler>(top);
             GameObject handler = FlowTargetFinder.HandlerOf(top);
             if (handler == null || !(handler.transform is RectTransform rt))
@@ -155,11 +218,12 @@ namespace HB.UIResolution.Flow
             if (!clicks && handler == m_DragHandler)
             {
                 m_DragHandler = null;
-                Noticed?.Invoke($"적지 못했다 — 누른 자리에 따라 값이 달라지는 것(Slider · Scrollbar · 조이스틱)은 아직 적지 못한다: {FlowPath.Describe(rt)}");
+                Notice(m_Scrolls.Finish(), $"적지 못했다 — 누른 자리에 따라 값이 달라지는 것(Slider · Scrollbar · 조이스틱)은 아직 적지 못한다: {FlowPath.Describe(rt)}");
                 return;
             }
             m_Pressed = handler;
-            m_PressedPath = m_Finder.ShortestPath(rt);
+            m_PressedPath = m_Finder.ShortestPath(rt, out m_IsPressedByOrder);
+            m_PressedList = FlowList.Of(rt);
             m_PressedWarning = PressWarning(rt);
             m_ReactsOnDown = HasOwnDownHandler(top);
             if (!clicks)
@@ -171,6 +235,10 @@ namespace HB.UIResolution.Flow
         {
             if (m_PressedPath == null)
                 return $"적지 못했다 — 이 요소 하나만 고를 경로가 없다: {FlowPath.Describe(rt)}";
+            if (m_Scrolls.IsRolling(m_PressedList))
+                return "적었지만 목록이 구르는 중에 눌렀다. 게임이 누르기를 무시하고 목록만 멈췄을 수 있다 — 화면이 그대로면 이 줄을 지우고 멎은 뒤에 다시 누른다";
+            if (m_IsPressedByOrder)
+                return ByOrderNotice;
             if (!FlowTargetFinder.CanReceiveTap(rt, out GameObject handler, out string reason))
                 return $"적었지만 재생할 때 실패할 수 있다 — {reason}";
             reason = m_Finder.WhyCenterBlocked(rt, handler, out _);
@@ -204,8 +272,9 @@ namespace HB.UIResolution.Flow
             // uGUI는 끌기를 받는 것이 누른 것과 다르면 클릭을 취소한다 (목록 안의 버튼).
             if (m_DragHandler != m_Pressed)
                 m_Pressed = null;
+            if (m_Top == null || !m_Scrolls.Begin(m_Top, m_DragHandler, true))
+                Notice(m_Scrolls.Finish(), $"적지 못했다 — 끌기는 목록을 움직인 것만 적는다: {FlowPath.Describe(m_DragHandler.transform)}");
             m_DragHandler = null;
-            Noticed?.Invoke("끌기(스크롤)는 아직 적지 못한다");
         }
 
         private bool HasMoved(Vector2 position)
@@ -231,19 +300,20 @@ namespace HB.UIResolution.Flow
 
         private void Report()
         {
+            string notice = m_Scrolls.FinishBefore(m_PressedPath, m_PressedList, m_IsPressedByOrder);
             m_LastTapped = m_Pressed;
             m_LastPath = m_PressedPath;
             m_Pressed = null;
             if (m_PressedPath != null)
                 Tapped?.Invoke(m_PressedPath);
-            if (m_PressedWarning != null)
-                Noticed?.Invoke(m_PressedWarning);
+            Notice(notice, m_PressedWarning);
         }
 
         private void Pick(Vector2 position, GameObject top)
         {
             RectTransform rt;
-            if (m_PickText)
+            bool isText = m_PickCommand == FlowCommand.Text;
+            if (isText)
             {
                 rt = m_Finder.TopDrawn(position, true);
             }
@@ -259,27 +329,33 @@ namespace HB.UIResolution.Flow
             }
             if (rt == null)
             {
-                Noticed?.Invoke(m_PickText ? "그 자리에 글자(TMP · Text)가 없다. 다시 누른다" : "그 자리에 UI가 없다. 다시 누른다");
+                Noticed?.Invoke(isText ? "그 자리에 글자(TMP · Text)가 없다. 다시 누른다" : "그 자리에 UI가 없다. 다시 누른다");
                 return;
             }
-            string path = m_Finder.ShortestPath(rt);
+            string path = m_Finder.ShortestPath(rt, out bool isByOrder);
             if (path == null)
             {
                 Noticed?.Invoke($"이 요소 하나만 고를 경로가 없다: {FlowPath.Describe(rt)}");
                 return;
             }
             string text = null;
-            if (m_PickText)
+            if (isText)
             {
                 FlowTargetFinder.TryReadText(rt, out _, out string plain);
                 text = FlowRunner.OneLine(plain);
             }
             IsPicking = false;
+            // 사라지기를 기다리는 것 앞에서 그것이 보일 때까지 끌면, 이미 사라졌을 때 실패한다.
+            string notice = m_PickCommand == FlowCommand.Gone ? m_Scrolls.Finish() : m_Scrolls.FinishBefore(path, FlowList.Of(rt), isByOrder);
             m_LastTapped = null;
             m_LastPath = null;
             Picked?.Invoke(path, text);
-            if (m_PickText && FlowTargetFinder.IsCovered(rt, top))
-                Noticed?.Invoke($"고른 글자 위에 다른 것이 그려져 있다 — 맨 위: {FlowPath.Describe(top.transform)}. 가려져 안 보이는 글자면 지우고 다시 고른다");
+            string warning = null;
+            if (isByOrder)
+                warning = ByOrderNotice;
+            else if (isText && FlowTargetFinder.IsCovered(rt, top))
+                warning = $"고른 글자 위에 다른 것이 그려져 있다 — 맨 위: {FlowPath.Describe(top.transform)}. 가려져 안 보이는 글자면 지우고 다시 고른다";
+            Notice(notice, warning);
         }
     }
 }

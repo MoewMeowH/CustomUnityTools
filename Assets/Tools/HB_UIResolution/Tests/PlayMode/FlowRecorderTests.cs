@@ -203,29 +203,34 @@ namespace HB.UIResolution.Tests
         }
 
         [UnityTest]
-        public IEnumerator Drag_InList_IsNotRecorded_ButNoticed()
+        public IEnumerator Drag_InList_IsNotClick_ButScroll()
         {
             GameObject list = Box(m_Canvas, "List", 0f, 1f);
             var content = (RectTransform)new GameObject("Content", typeof(RectTransform)).transform;
             content.SetParent(list.transform, false);
             content.sizeDelta = new Vector2(Screen.width, Screen.height * 3f);
-            list.AddComponent<ScrollRect>().content = content;
-            Button("Item", 0.4f, list.transform);
-            Button("Tall", 0.2f, list.transform);
+            var scroll = list.AddComponent<ScrollRect>();
+            scroll.content = content;
+            scroll.inertia = false;
+            Button("Item", 0.5f, content);  // 화면 가운데
+            Button("Lower", 0.4f, content); // 화면 아래에서 20%
+            m_Recorder.Scrolled += (path, _) => m_Recorded.Add("scroll " + path);
             Queue(0.4f, true);
             yield return null;
-            Queue(0.36f, true);
+            Queue(0.36f, true); // 끌기는 여기서 시작하고 목록은 다음 움직임부터 따라온다
             yield return null;
-            Queue(0.36f, false);
+            Queue(0.32f, true);
+            yield return null;
+            Queue(0.32f, false);
             yield return null;
             yield return null;
             CollectionAssert.IsEmpty(m_Clicks);
-            CollectionAssert.IsEmpty(m_Recorded);
-            Assert.AreEqual(1, m_Notices.Count);
-            StringAssert.Contains("스크롤", m_Notices[0]);
+            yield return new WaitForSecondsRealtime(0.4f);
+            CollectionAssert.AreEqual(new[] { "scroll Content/Item" }, m_Recorded);
+            CollectionAssert.IsEmpty(m_Notices);
 
             yield return Click(0.2f);
-            CollectionAssert.AreEqual(new[] { "List/Tall" }, m_Recorded);
+            CollectionAssert.AreEqual(new[] { "scroll Content/Item", "scroll Content/Lower", "Content/Lower" }, m_Recorded);
         }
 
         [UnityTest]
@@ -289,7 +294,7 @@ namespace HB.UIResolution.Tests
             // 사이에 고른 줄이 들어가면 괜찮다.
             second.SetActive(false);
             first.SetActive(true);
-            m_Recorder.BeginPick(false);
+            m_Recorder.BeginPick(FlowCommand.Wait);
             yield return Click(0.2f);
             yield return Click(0.2f);
             Assert.AreEqual(5, m_Recorded.Count);
@@ -302,21 +307,21 @@ namespace HB.UIResolution.Tests
             var finder = new FlowTargetFinder();
             Transform left = Box(m_Canvas, "Left", 0f, 0.5f).transform, right = Box(m_Canvas, "Right", 0.5f, 1f).transform;
             Transform leftSlot = Box(left, "Slot(Clone)", 0f, 1f).transform, rightSlot = Box(right, "Slot(Clone)", 0f, 1f).transform;
-            Assert.AreEqual("Left/Slot", finder.ShortestPath((RectTransform)leftSlot));
+            Assert.AreEqual("Left/Slot", finder.ShortestPath((RectTransform)leftSlot, out _));
             GameObject buy = Button("Buy", 0.5f, leftSlot), other = Button("Buy", 0.5f, rightSlot);
-            Assert.AreEqual("Left/Slot/Buy", finder.ShortestPath((RectTransform)buy.transform));
+            Assert.AreEqual("Left/Slot/Buy", finder.ShortestPath((RectTransform)buy.transform, out _));
             other.SetActive(false);
-            Assert.AreEqual("Slot/Buy", finder.ShortestPath((RectTransform)buy.transform));
+            Assert.AreEqual("Slot/Buy", finder.ShortestPath((RectTransform)buy.transform, out _));
 
             GameObject second = Button("Buy", 0.1f, leftSlot);
-            Assert.AreEqual("Slot/Buy[1]", finder.ShortestPath((RectTransform)second.transform));
+            Assert.AreEqual("Slot/Buy[1]", finder.ShortestPath((RectTransform)second.transform, out _));
             second.SetActive(false);
-            Assert.AreEqual("Slot/Buy", finder.ShortestPath((RectTransform)buy.transform));
+            Assert.AreEqual("Slot/Buy", finder.ShortestPath((RectTransform)buy.transform, out _));
 
-            Assert.AreEqual("Canvas/열기/닫기", finder.ShortestPath((RectTransform)Button("열기/닫기", 0.9f).transform));
-            Assert.IsNull(finder.ShortestPath((RectTransform)Button("닫기/", 0.8f).transform));
-            Assert.IsNull(finder.ShortestPath((RectTransform)Button("5\"", 0.8f).transform));
-            Assert.IsNull(finder.ShortestPath((RectTransform)Button("두\n줄", 0.8f).transform));
+            Assert.AreEqual("Canvas/열기/닫기", finder.ShortestPath((RectTransform)Button("열기/닫기", 0.9f).transform, out _));
+            Assert.IsNull(finder.ShortestPath((RectTransform)Button("닫기/", 0.8f).transform, out _));
+            Assert.IsNull(finder.ShortestPath((RectTransform)Button("5\"", 0.8f).transform, out _));
+            Assert.IsNull(finder.ShortestPath((RectTransform)Button("두\n줄", 0.8f).transform, out _));
         }
 
         [UnityTest]
@@ -327,7 +332,7 @@ namespace HB.UIResolution.Tests
             Label(m_Canvas, "Hidden", 0.2f, "숨김").color = Color.clear;
             Label(m_Canvas, "Empty", 0.2f, " ");
             yield return null;
-            m_Recorder.BeginPick(true);
+            m_Recorder.BeginPick(FlowCommand.Text);
             yield return Click(0.9f);
             Assert.AreEqual(1, m_Notices.Count);
             Assert.IsTrue(m_Recorder.IsPicking);
@@ -349,7 +354,7 @@ namespace HB.UIResolution.Tests
             list.AddComponent<RectMask2D>();
             Label(m_Canvas, "Behind", 0.2f, "뒤").transform.SetAsFirstSibling();
             Label(list.transform, "Out", -0.3f, "잘린 글자");
-            m_Recorder.BeginPick(true);
+            m_Recorder.BeginPick(FlowCommand.Text);
             yield return Click(0.21f);
             CollectionAssert.AreEqual(new[] { "Canvas/Behind = 뒤" }, m_Recorded);
         }
@@ -360,12 +365,12 @@ namespace HB.UIResolution.Tests
             Label(m_Canvas, "Behind", 0.2f, "뒤");
             var cover = Box(m_Canvas, "Window", 0f, 1f).GetComponent<Image>();
             cover.color = new Color(0f, 0f, 0f, 0.5f);
-            m_Recorder.BeginPick(true);
+            m_Recorder.BeginPick(FlowCommand.Text);
             yield return Click(0.2f);
             CollectionAssert.IsEmpty(m_Notices);
 
             cover.color = Color.white;
-            m_Recorder.BeginPick(true);
+            m_Recorder.BeginPick(FlowCommand.Text);
             yield return Click(0.2f);
             CollectionAssert.AreEqual(new[] { "Canvas/Behind = 뒤", "Canvas/Behind = 뒤" }, m_Recorded);
             Assert.AreEqual(1, m_Notices.Count);
@@ -378,9 +383,9 @@ namespace HB.UIResolution.Tests
             GameObject shop = Button("Shop", 0.2f);
             Label(shop.transform, "Label", 0.5f, "상점").raycastTarget = true;
             Box(m_Canvas, "Panel", 0.5f, 0.7f);
-            m_Recorder.BeginPick(false);
+            m_Recorder.BeginPick(FlowCommand.Wait);
             yield return Click(0.2f);
-            m_Recorder.BeginPick(false);
+            m_Recorder.BeginPick(FlowCommand.Wait);
             yield return Click(0.6f);
             CollectionAssert.AreEqual(new[] { "Canvas/Shop", "Canvas/Panel" }, m_Recorded);
             CollectionAssert.IsEmpty(m_Clicks);
@@ -390,13 +395,13 @@ namespace HB.UIResolution.Tests
         public IEnumerator CancelledOrClosed_Pick_GivesInputBack()
         {
             Button("Shop", 0.2f);
-            m_Recorder.BeginPick(true);
+            m_Recorder.BeginPick(FlowCommand.Text);
             yield return null;
             m_Recorder.CancelPick();
             yield return Click(0.2f);
             Assert.AreEqual(1, m_Clicks.Count);
 
-            m_Recorder.BeginPick(true);
+            m_Recorder.BeginPick(FlowCommand.Text);
             yield return null;
             FlowRecorder.Close();
             yield return Click(0.2f);
@@ -412,7 +417,7 @@ namespace HB.UIResolution.Tests
             InputSystem.EnableDevice(keyboard);
             try
             {
-                m_Recorder.BeginPick(true);
+                m_Recorder.BeginPick(FlowCommand.Text);
                 yield return null;
                 InputSystem.QueueStateEvent(keyboard, new KeyboardState(Key.Escape));
                 yield return null;
@@ -453,13 +458,13 @@ namespace HB.UIResolution.Tests
             {
                 yield return null;
                 EventSystem.current.SetSelectedGameObject(selected);
-                m_Recorder.BeginPick(false);
+                m_Recorder.BeginPick(FlowCommand.Wait);
                 yield return Click(0.5f);
                 CollectionAssert.AreEqual(new[] { "Top/Highest" }, m_Recorded);
                 CollectionAssert.IsEmpty(m_Clicks);
                 Assert.AreSame(selected, EventSystem.current.currentSelectedGameObject);
 
-                m_Recorder.BeginPick(false);
+                m_Recorder.BeginPick(FlowCommand.Wait);
                 yield return Escape();
                 Assert.IsFalse(m_Recorder.IsPicking);
                 Assert.AreEqual(0, cancels);
@@ -503,7 +508,7 @@ namespace HB.UIResolution.Tests
             m_Recorder.Picked += (path, value) => Add(FlowScript.Format(FlowCommand.Text, path, value));
             yield return Click(0.1f);
             yield return Click(0.625f); // 두 번째 칸의 가운데
-            m_Recorder.BeginPick(true);
+            m_Recorder.BeginPick(FlowCommand.Text);
             yield return Click(0.9f);
             Assert.AreEqual("tap Canvas/Shop\ntap Slot[1]/Buy\ntext \"Canvas/Gold Text\" = 800\n", text);
             FlowRecorder.Close();

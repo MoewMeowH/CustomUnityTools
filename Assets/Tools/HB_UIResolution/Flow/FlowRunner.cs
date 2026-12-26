@@ -18,7 +18,7 @@ namespace HB.UIResolution.Flow
         public string source;
         public string status = NotRun;
         public float seconds;
-        /// <summary>실패한 이유, 오래 기다리는 중이면(도중에 멈췄으면) 기다린 이유. 통과했어도 가운데가 아닌 데를 눌렀으면 적는다.</summary>
+        /// <summary>실패한 이유, 오래 기다리는 중이면(도중에 멈췄으면) 기다린 이유. 통과했어도 알릴 것이 있으면 적는다 (가운데가 아닌 데를 눌렀다).</summary>
         public string message;
     }
 
@@ -52,6 +52,7 @@ namespace HB.UIResolution.Flow
         private const int k_MaxLogs = 50;
 
         private readonly FlowTargetFinder m_Finder = new FlowTargetFinder();
+        private readonly Dictionary<GameObject, float> m_FirstWays = new Dictionary<GameObject, float>();
         private FlowScript m_Script;
         private CaptureRequest m_Capture;
         private FlowInput m_Input;
@@ -65,8 +66,8 @@ namespace HB.UIResolution.Flow
         private int? m_LastLayoutHash;
         private Vector2 m_TapPosition;
         private GameObject m_TapHandler;
-        /// <summary>가운데가 아닌 데를 누르게 된 이유. 가운데를 누르면 null.</summary>
-        private string m_TapNote;
+        /// <summary>통과해도 결과에 적을 것 (가운데가 아닌 데를 누르게 된 이유). 없으면 null.</summary>
+        private string m_Note;
 
         internal FlowStepResult[] Results { get; private set; }
         internal List<FlowLogEntry> Logs { get; } = new List<FlowLogEntry>();
@@ -121,7 +122,7 @@ namespace HB.UIResolution.Flow
                 m_LastTapPosition = null;
                 m_BlockedSince = null;
                 m_LastLayoutHash = null;
-                m_TapNote = null;
+                m_Note = null;
 
                 string reason;
                 while (!Check(step, out reason) && Elapsed < m_Script.TimeoutSeconds)
@@ -149,7 +150,7 @@ namespace HB.UIResolution.Flow
                     if (!received)
                         reason = "터치를 보냈지만 이 버튼에 닿지 않았다 (누르는 순간 다른 것이 덮었거나 게임이 입력을 막고 있다)";
 
-                    m_Input.Release(m_TapPosition);
+                    m_Input.Release();
                     sent = Time.realtimeSinceStartup;
                     // 뗀 것까지 닿아야 클릭이 된다. 여기서 안 기다리면 마지막 줄의 클릭이 사라지거나 다음 터치와 섞인다.
                     do
@@ -157,9 +158,22 @@ namespace HB.UIResolution.Flow
                     while (m_Input.IsPressed && Time.realtimeSinceStartup - sent < k_TouchLimitSeconds);
                     if (m_Input.IsPressed)
                         reason ??= "손을 뗀 것이 게임에 닿지 않아 클릭이 끝나지 않았다";
-                    if (reason != null && m_TapNote != null)
-                        reason += $" — {m_TapNote}";
+                    if (reason != null && m_Note != null)
+                        reason += $" — {m_Note}";
                     yield return null;
+                }
+                else if (reason == null && step.Command == FlowCommand.Scroll)
+                {
+                    var scroller = new FlowScroller(m_Finder, m_Input, step.Path, m_Script.TimeoutSeconds, m_FirstWays, progress => result.message = progress);
+                    yield return Guard(scroller.Run(), error => reason = error);
+                    // 끌다가 예외가 났다. 눌린 채로 두면 실패 화면을 찍는 동안 목록이 손가락에 붙어 있다.
+                    if (m_Input.IsPressed)
+                    {
+                        m_Input.Release();
+                        yield return null;
+                    }
+                    reason ??= scroller.Reason;
+                    m_Note = scroller.Note;
                 }
                 else if (reason == null && step.Command == FlowCommand.Shot)
                 {
@@ -168,7 +182,7 @@ namespace HB.UIResolution.Flow
 
                 result.seconds = Elapsed;
                 result.status = reason == null ? FlowStepResult.Passed : FlowStepResult.Failed;
-                result.message = reason ?? m_TapNote;
+                result.message = reason ?? m_Note;
                 if (reason != null)
                 {
                     HasFailed = true;
@@ -181,6 +195,37 @@ namespace HB.UIResolution.Flow
         }
 
         private float Elapsed => Time.realtimeSinceStartup - m_StepStart;
+
+        /// <summary>안에서 예외가 나면 코루틴이 조용히 죽지 않게 이유로 바꾼다. 안에서 또 돌리는 것(IEnumerator)도 여기서 돌린다.</summary>
+        private static IEnumerator Guard(IEnumerator routine, Action<string> onError)
+        {
+            var stack = new Stack<IEnumerator>();
+            stack.Push(routine);
+            while (stack.Count > 0)
+            {
+                object current;
+                try
+                {
+                    if (!stack.Peek().MoveNext())
+                    {
+                        stack.Pop();
+                        continue;
+                    }
+                    current = stack.Peek().Current;
+                }
+                catch (Exception e)
+                {
+                    onError(Describe(e));
+                    yield break;
+                }
+                if (current is IEnumerator inner)
+                    stack.Push(inner);
+                else
+                    yield return current;
+            }
+        }
+
+        private static string Describe(Exception e) => $"확인하다 예외가 났다 — {e.GetType().Name}: {e.Message}";
 
         private IEnumerator Capture(FlowStep step, bool isFailure, Action<string> done)
         {
@@ -204,16 +249,17 @@ namespace HB.UIResolution.Flow
         /// <summary>
         /// 이 줄을 지금 해도 되는가(기다리기 · 확인은 끝났는가). 아니면 이유 — 제한 시간이 지나면 그대로 실패 이유가 된다.
         /// 게임이 만든 UI 컴포넌트가 예외를 던져도 코루틴이 조용히 죽지 않게 이유로 바꾼다.
+        /// 스크롤은 기다리는 것도 끌면서 하므로 여기서 보지 않는다.
         /// </summary>
         private bool Check(FlowStep step, out string reason)
         {
             try
             {
-                reason = step.Command == FlowCommand.Shot ? CheckStill() : CheckElement(step);
+                reason = step.Command == FlowCommand.Scroll ? null : step.Command == FlowCommand.Shot ? CheckStill() : CheckElement(step);
             }
             catch (Exception e)
             {
-                reason = $"확인하다 예외가 났다 — {e.GetType().Name}: {e.Message}";
+                reason = Describe(e);
             }
             return reason == null;
         }
@@ -256,7 +302,7 @@ namespace HB.UIResolution.Flow
         {
             Vector2? last = m_LastTapPosition;
             m_LastTapPosition = null;
-            m_TapNote = null;
+            m_Note = null;
             if (!FlowTargetFinder.CanReceiveTap(rt, out m_TapHandler, out string reason))
             {
                 m_BlockedSince = null;
@@ -282,9 +328,9 @@ namespace HB.UIResolution.Flow
                     if (m_HasNoSpot)
                         m_BlockedSince = Time.realtimeSinceStartup;
                     else
-                        m_TapNote = $"가운데 대신 보이는 데를 눌렀다 — {reason}";
+                        m_Note = $"가운데 대신 보이는 데를 눌렀다 — {reason}";
                 }
-                if (m_TapNote == null)
+                if (m_Note == null)
                     return m_HasNoSpot ? $"{reason} — 보이는 데도 누를 자리가 없다" : reason;
             }
             // 열리는 연출 중에 누르면 손을 떼기 전에 버튼이 비켜난다. 두 번 재서 같은 자리일 때 누른다.

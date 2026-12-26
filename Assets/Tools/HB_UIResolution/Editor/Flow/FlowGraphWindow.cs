@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using HB.UIResolution.Flow;
 using UnityEditor;
@@ -38,6 +39,9 @@ namespace HB.UIResolution.Editor.Flow
         private int m_RevealedLine;
         private FlowRecorder m_Recorder;
         private FlowCommand m_PickCommand;
+        // 마지막에 기록한 스크롤 줄. 이어서 끌면 새 줄을 넣지 않고 이 줄을 고친다.
+        [NonSerialized] private int m_ScrollIndex;
+        [NonSerialized] private string m_ScrollLine;
         private ThumbnailCache m_Thumbnails;
         private DateTime m_DiskStamp;
         private double m_NextDiskCheck;
@@ -109,7 +113,7 @@ namespace HB.UIResolution.Editor.Flow
             rootVisualElement.Add(file);
 
             var run = new Toolbar();
-            m_Record = Toggle("record", "● 기록", "Play 중에 게임에서 누른 버튼을 적는다.", SetRecording);
+            m_Record = Toggle("record", "● 기록", "Play 중에 게임에서 누른 버튼과, 끌거나 휠로 움직인 목록을 적는다.", SetRecording);
             run.Add(m_Record);
             run.Add(new ToolbarSpacer());
             run.Add(Button("add-shot", "+찍기", AddShot, "화면을 찍는 줄을 넣는다. 지금 찍지는 않는다."));
@@ -263,8 +267,13 @@ namespace HB.UIResolution.Editor.Flow
 
         private void OnFocus()
         {
-            if (m_Document != null)
-                CheckDisk();
+            if (m_Document == null)
+                return;
+            // 게임에서 목록을 굴리고 바로 돌아왔다. 다른 노드를 고르거나 글을 치기 전에 적는다.
+            string notice = FinishScroll();
+            if (notice != null)
+                Notify(notice);
+            CheckDisk();
         }
 
         // ───────────── 글 고치기 ─────────────
@@ -282,11 +291,16 @@ namespace HB.UIResolution.Editor.Flow
             Refresh();
         }
 
-        /// <summary>고른 노드 뒤에 넣는다. 고른 것이 없으면 맨 끝.</summary>
-        private int Insert(string line)
+        /// <summary>새 줄이 들어갈 자리. 고른 노드 뒤이고, 고른 것이 없으면 맨 끝.</summary>
+        private int InsertIndex()
         {
             List<int> selected = m_Graph.SelectedIndexes();
-            int index = selected.Count > 0 ? selected[selected.Count - 1] + 1 : m_Document.Items.Count;
+            return selected.Count > 0 ? selected[selected.Count - 1] + 1 : m_Document.Items.Count;
+        }
+
+        private int Insert(string line)
+        {
+            int index = InsertIndex();
             Change("플로우 줄 넣기", m_Document.Insert(index, line));
             m_Graph.Select(index, 1);
             m_Graph.Reveal(index);
@@ -295,6 +309,7 @@ namespace HB.UIResolution.Editor.Flow
 
         private void AddShot()
         {
+            string notice = FinishScroll();
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (FlowItem item in m_Document.Items)
             {
@@ -305,6 +320,7 @@ namespace HB.UIResolution.Editor.Flow
             while (used.Contains("shot_" + number))
                 number++;
             m_Graph.FocusSecondField(Insert(FlowScript.Format(FlowCommand.Shot, "shot_" + number)));
+            Notify(notice);
         }
 
         private void MoveSteps(List<int> indexes, int to)
@@ -336,6 +352,7 @@ namespace HB.UIResolution.Editor.Flow
             {
                 m_Recorder = recorder;
                 recorder.Tapped += path => Insert(FlowScript.Format(FlowCommand.Tap, path));
+                recorder.Scrolled += OnScrolled;
                 recorder.Picked += OnPicked;
                 recorder.Noticed += Notify;
             }
@@ -357,9 +374,11 @@ namespace HB.UIResolution.Editor.Flow
             if (ReadyRecorder() is FlowRecorder recorder)
             {
                 m_PickCommand = command;
-                recorder.BeginPick(command == FlowCommand.Text);
+                string notice = FinishScroll();
+                recorder.BeginPick(command);
                 m_Graph.Focus(); // 도구 줄 단추는 포커스를 받지 않아 Esc가 창에 오지 않는다
-                Notify($"게임에서 {(command == FlowCommand.Text ? "글자를" : "요소를")} 하나 누른다. 그동안 게임은 눌리지 않는다. 취소는 Esc.");
+                string guide = $"게임에서 {(command == FlowCommand.Text ? "글자를" : "요소를")} 하나 누른다. 그동안 게임은 눌리지 않는다. 취소는 Esc.";
+                Notify(notice == null ? guide : $"{notice}\n{guide}");
             }
             UpdateControls();
         }
@@ -370,6 +389,26 @@ namespace HB.UIResolution.Editor.Flow
             UpdateControls();
         }
 
+        private void OnScrolled(string path, FlowScrollLine kind)
+        {
+            string line = FlowScript.Format(FlowCommand.Scroll, path);
+            if (kind == FlowScrollLine.Repeated && m_Document.Items.Take(InsertIndex()).Any(item => item.Source == line))
+                return;
+            // 창을 보지 않고 휠로 굴렸을 수 있다. 줄을 넣으면 칸을 새로 채우므로 치던 글을 먼저 확정한다.
+            if (m_Graph.IsTyping)
+                m_Graph.Focus();
+            // 그 사이 다른 노드를 골랐거나 그 줄을 고쳤으면 새로 넣는다.
+            List<int> selected = m_Graph.SelectedIndexes();
+            if (kind == FlowScrollLine.Continued && selected.Count == 1 && selected[0] == m_ScrollIndex && m_Document.Items[m_ScrollIndex].Source == m_ScrollLine)
+                Change("플로우 스크롤 고치기", m_Document.Replace(m_ScrollIndex, line));
+            else
+                m_ScrollIndex = Insert(line);
+            m_ScrollLine = line;
+        }
+
+        /// <summary>아직 구르는 목록이 있으면 먼저 적는다. 알릴 것이 있으면 돌려준다 — 줄을 넣으면 안내가 지워지므로 다 넣은 뒤에 보인다.</summary>
+        private string FinishScroll() => m_Recorder == null ? null : m_Recorder.FinishScroll();
+
         private void OnPicked(string path, string text)
         {
             Insert(FlowScript.Format(m_PickCommand, path, text ?? string.Empty));
@@ -379,6 +418,7 @@ namespace HB.UIResolution.Editor.Flow
 
         private void Play()
         {
+            FinishScroll();
             FlowRecorder.Close();
             if (Save() && !FlowSession.TryStart(m_File, m_Size, out _, out _, out string error))
                 Notify(error);

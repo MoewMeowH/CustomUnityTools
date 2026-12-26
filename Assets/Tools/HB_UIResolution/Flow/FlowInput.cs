@@ -25,6 +25,7 @@ namespace HB.UIResolution.Flow
         private readonly List<InputDevice> m_OffWithoutFocus = new List<InputDevice>();
         private readonly Touchscreen m_Touch;
         private int m_TouchId;
+        private Vector2 m_Position;
         private bool m_Disposed;
 
         internal FlowInput()
@@ -54,13 +55,19 @@ namespace HB.UIResolution.Flow
             return m_TouchId;
         }
 
-        internal void Release(Vector2 position) => Queue(m_TouchId, TouchPhase.Ended, position);
+        internal void Move(Vector2 position) => Queue(m_TouchId, TouchPhase.Moved, position);
+
+        /// <summary>마지막 자리에서 뗀다.</summary>
+        internal void Release() => Queue(m_TouchId, TouchPhase.Ended, m_Position);
 
         /// <summary>게임이 읽은 상태로 아직 누르고 있는가. 보낸 터치는 다음 입력 업데이트에서야 반영된다.</summary>
         internal bool IsPressed => m_Touch.primaryTouch.press.isPressed;
 
-        private void Queue(int id, TouchPhase phase, Vector2 position) =>
+        private void Queue(int id, TouchPhase phase, Vector2 position)
+        {
+            m_Position = position;
             InputSystem.QueueStateEvent(m_Touch, new TouchState { touchId = id, phase = phase, position = position, pressure = 1f });
+        }
 
         private void OnDeviceChange(InputDevice device, InputDeviceChange change)
         {
