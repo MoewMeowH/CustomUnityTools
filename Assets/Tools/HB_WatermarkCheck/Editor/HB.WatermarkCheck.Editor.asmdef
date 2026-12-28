@@ -1,0 +1,16 @@
+{
+    "name": "HB.WatermarkCheck.Editor",
+    "rootNamespace": "HB.WatermarkCheck.Editor",
+    "references": [],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
