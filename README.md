@@ -23,6 +23,7 @@ AI 에 익숙해지고 익숙해지는 김에 평소 필요하다 느꼈던 툴�
 | [HB_FrameInspector](Assets/Tools/HB_FrameInspector/README.md) | `com.hb.frameinspector` | 1.0.0 | 오버드로우 · 프레임 시간 · 패스별 GPU · 렌더 그래프 리포트, 전후 비교 · 회귀 검사, AI용 내보내기 |
 | [HB_PerfTools](Assets/Tools/HB_PerfTools/README.md) | `com.hb.perftools` | 1.1.0 | 실기기 · QA 빌드용 성능 블랙박스 — 60초 링 · 히치 자동 저장 · ATrace 마커 · 비정상 종료 표시 · 뷰어 · adb 가져오기 · HTML / report.md · 메모리 인구 조사 · Android 발열 · 메모리 신호 · PC 원격 명령 · 실시간 감시 |
 | [HB_CrashSymbolicator](Assets/Tools/HB_CrashSymbolicator/README.md) | `com.hb.crashsymbolicator` | 1.0.0 | Android 네이티브 크래시 스택을 BuildId로 찾은 심볼 보관본과 NDK llvm-symbolizer로 풀기 |
+| [HB_WatermarkCheck](Assets/Tools/HB_WatermarkCheck/README.md) | `com.hb.watermarkcheck` | 0.1.0 | 그림에 남은 AI 워터마크(✦)를 찾아 로그로 알림 |
 
 도구 이름을 누르면 상세 문서로 갑니다. 도구마다 할 수 있는 일은 [도구별 기능](#도구별-기능)에 있습니다.
 
@@ -44,6 +45,7 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_ScreenRec
 https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_FrameInspector
 https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_PerfTools
 https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_CrashSymbolicator
+https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_WatermarkCheck
 ```
 
 - 지원 버전은 **Unity 6.3 (6000.3) 이상**입니다.
@@ -127,6 +129,12 @@ https://github.com/MoewMeowH/CustomUnityTools.git?path=Assets/Tools/HB_CrashSymb
 - logcat · tombstone · Play Console의 네이티브 스택을 붙여 넣으면 크래시 줄의 BuildId로 그 빌드의 심볼 보관본을 찾아 함수 이름 · 파일:줄로 풉니다.
 - 보관본은 HB_Build가 남기는 `manifest.json` + symbols.zip 폴더이고, 공유 폴더 · Drive for desktop 폴더를 검색 폴더로 넣을 수 있습니다.
 - BuildId가 맞는 보관본이 없으면 다른 빌드 심볼로 풀지 않고 없다고 표시합니다.
+
+### HB_WatermarkCheck
+
+- 프로젝트에 들어온 그림에 눈에 보이는 AI 워터마크(✦)가 남아 있으면 콘솔에 경고를 남깁니다. 가져오기를 막거나 그림을 고치지 않습니다.
+- 파일 안의 AI 생성 기록(C2PA)과 ✦ 모양 점수를 함께 봅니다.
+- 그림을 가져올 때 그 그림만 검사하고(메뉴로 끌 수 있음), 메뉴로 전체를 검사할 수도 있습니다.
 
 ---
 

@@ -1,0 +1,17 @@
+{
+  "name": "com.hb.watermarkcheck",
+  "version": "0.1.0",
+  "displayName": "HB_WatermarkCheck",
+  "description": "Editor tool that warns when an image in the project still shows the visible AI watermark (four-pointed sparkle). Checks each PNG / JPG / TGA / PSD as it is imported and the whole project from a menu. It only logs: it never blocks an import or edits an image.",
+  "unity": "6000.3",
+  "author": {
+    "name": "HoBeenH"
+  },
+  "keywords": [
+    "watermark",
+    "texture",
+    "import",
+    "c2pa",
+    "editor"
+  ]
+}
