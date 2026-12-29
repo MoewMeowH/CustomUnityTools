@@ -12,6 +12,8 @@
   - 이 훅이 기다렸다가 exit 2 — asyncRewake라 답이 끝난 뒤에도 Claude가 새 턴을 시작한다.
   - 방이 먼저 닫혔거나 시험이 끊겼으면 다음 턴 끝에 Stop 훅(stop_check)이 undelivered로 알린다.
   - git push 때 push_guard가 push_problem으로 한 번 멈춘다. 이 훅이 못 본 커밋(병합 · 다른 곳에서 한 커밋)도 여기서 드러난다.
+- 지휘자가 결과를 보고 이어 갈 일이 있으면 --wait <커밋>을 백그라운드로 띄운다 (종료 코드 0 통과 · 1 실패 · 3 시험 없음이나 끊김).
+  그동안 이 훅은 물러나 실패를 두 번 알리지 않는다. 그 명령이 꺼지면 Stop 훅이 알린다.
 - HB_Chat 방은 턴이 끝나면 곧 닫힌다. 이 훅이 기다리고 있으면 닫기가 늦어져 강제로 끝내게 되므로, Stop 훅이 end_turn으로 남긴 표시를 보고 먼저 끝난다.
 - 알림일 뿐이다: 실패해도(설정 깨짐 · git 오류) 조용히 끝나고 hook_warnings.jsonl에 남긴다.
 
@@ -40,6 +42,8 @@ SUITE_TIMEOUT = 600
 WAIT_SECONDS = 1700    # 훅이 결과를 기다리는 시간 (등록한 timeout 1800보다 짧게)
 DEAD_SECONDS = 15      # 이만큼 소식이 없고 도는 실행기도 없으면 끊긴 시험이다
 DELIVER_SECONDS = 20   # 방금 끝난 실패는 이 훅이 전하는 중일 수 있다
+WAITER_SECONDS = 5      # --wait가 1초마다 새로 찍는 표시가 이보다 오래됐으면 그 명령은 꺼졌다
+NO_RECORD_SECONDS = 10  # --wait: 훅이 결과 파일을 만들 때까지 봐주는 시간
 KEEP_RESULTS = 200
 KEEP_PASSED = 200
 TAIL_LINES = 12
@@ -94,9 +98,10 @@ def all_results() -> list[dict]:
 
 
 def prune() -> None:
-    """오래된 결과를 지운다. 다른 프로세스가 읽는 중인 것은 다음에 지운다."""
+    """오래된 결과와 꺼진 --wait가 남긴 표시를 지운다. 다른 프로세스가 읽는 중인 것은 다음에 지운다."""
     files = [os.path.join(results_dir(), n) for n in os.listdir(results_dir()) if re.fullmatch(r'[0-9a-f]{40,64}\.json', n)]
-    for old in sorted(files, key=os.path.getmtime)[:-KEEP_RESULTS]:
+    marks = [waiter_path(n[:-7]) for n in os.listdir(results_dir()) if n.endswith('.waiter') and not waited(n[:-7])]
+    for old in sorted(files, key=os.path.getmtime)[:-KEEP_RESULTS] + marks:
         try:
             os.remove(old)
         except PermissionError:
@@ -232,7 +237,7 @@ def start(data: dict) -> str | None:
     for old in all_results():  # 같은 작업 폴더에서 아직 시작 못 했거나 끊긴 시험은 이 커밋이 이어받는다
         if os.path.normcase(old.get('top') or '') == here and (old.get('state') in ('waiting', 'cut') or cut_off(old)):
             picked |= {n for n, s in old['suites'].items() if s['state'] != 'passed' and n in suites}
-            old['state'] = 'dropped'
+            old['state'], old['next'] = 'dropped', commit
             save(old)
     tree = git(top, 'rev-parse', f'{commit}^{{tree}}').strip()
     passed = load_passed()
@@ -325,12 +330,54 @@ def wait(commit: str, session: str, began: float) -> int:
     while time.time() - began < WAIT_SECONDS:
         time.sleep(1)
         result = load(commit)
-        if result is None or result['state'] in ('passed', 'dropped') or turn_ended(session, began) or cut_off(result):
+        if result is None or result['state'] in ('passed', 'dropped') or turn_ended(session, began) or waited(commit) or cut_off(result):
             return 0
         if result['state'] == 'failed':
             print(report(result), file=sys.stderr)
             return 2
     return 0
+
+
+# ── 지휘자가 백그라운드로 기다리기 (--wait) ──
+def waiter_path(commit: str) -> str:
+    return os.path.join(results_dir(), f'{commit}.waiter')
+
+
+def waited(commit: str) -> bool:
+    """--wait가 이 커밋을 기다리는 중인가 — 그러면 결과는 그쪽이 알린다."""
+    try:
+        return time.time() - os.path.getmtime(waiter_path(commit)) < WAITER_SECONDS
+    except OSError:
+        return False
+
+
+def wait_for(repo: str, ref: str) -> int:
+    """커밋의 시험이 끝날 때까지 기다려 결과를 stdout에 쓴다. 통과 0 · 실패 1 · 시험이 없거나 끊김 3. 뒤 커밋이 이어받으면 그 커밋을 기다린다.
+    표시는 지우지 않는다 — 끝나자마자 지우면 아직 결과를 못 본 훅이 같은 실패를 또 알린다 (prune이 치운다)."""
+    commit, began = git(repo, 'rev-parse', '--verify', f'{ref}^{{commit}}').strip(), time.time()
+    while True:
+        result = load(commit)
+        if result is not None:  # 이미 끝났어도 찍는다 — 훅이 아직 못 봤을 수 있다
+            with open(waiter_path(commit), 'w', encoding='utf-8'):
+                pass
+        if result is None:
+            if time.time() - began > NO_RECORD_SECONDS:
+                print(f'커밋 {commit[:10]}에는 시험 기록이 없다 (시험 대상이 아니거나 훅이 못 본 커밋)')
+                return 3
+        elif result['state'] == 'passed':
+            print(f"통과 {mark(commit)} · {result.get('seconds', 0)}초")
+            return 0
+        elif result['state'] == 'failed':
+            print(report(result))
+            return 1
+        elif result['state'] == 'dropped' and result.get('next'):
+            print(f"커밋 {commit[:10]}의 시험은 뒤 커밋 {result['next'][:10]}이 이어받음")
+            commit, began = result['next'], time.time()
+            continue
+        elif result['state'] in ('dropped', 'cut') or cut_off(result):
+            print(f'커밋 {commit[:10]}의 시험이 끝나지 못했다 (앱이나 PC가 꺼짐) — 다음 커밋이 이어받아 돌린다')
+            return 3
+        time.sleep(1)
 
 
 # ── 다른 훅이 쓰는 것 ──
@@ -415,6 +462,13 @@ def main() -> int:
     if args[:1] == ['--run']:
         run(args[1])
         return 0
+    if args[:1] == ['--wait']:
+        sys.stdout.reconfigure(encoding='utf-8')
+        try:
+            return wait_for(os.getcwd(), args[1])
+        except Exception as ex:  # 그대로 두면 종료 코드가 1이라 시험 실패로 읽힌다
+            print(f'기다리지 못함 ({type(ex).__name__}: {ex})')
+            return 3
     try:
         sys.stderr.reconfigure(encoding='utf-8')
         data, began = read_input(), time.time()

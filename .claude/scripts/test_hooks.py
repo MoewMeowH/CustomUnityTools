@@ -1578,3 +1578,139 @@ try:
 finally:
     for d in (repo14, bare14):
         remove_tree(d)
+
+# ── H14 commit_gate --wait ──
+import commit_gate  # noqa: E402
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+repo14w = tempfile.mkdtemp(prefix='hb-gate-wait-')
+env14w = dict(os.environ, CLAUDE_PROJECT_DIR=repo14w, GIT_AUTHOR_NAME=os.path.basename(repo14w), GIT_AUTHOR_EMAIL='t@t',
+              GIT_COMMITTER_NAME='t', GIT_COMMITTER_EMAIL='t@t')
+try:
+    def commit14w(data: bytes, rel: str = 'app.txt') -> str:
+        """그 파일만 커밋하고 커밋 id를 돌려준다. 시험은 app.txt가 bad로 시작하면 실패한다."""
+        with open(os.path.join(repo14w, rel), 'wb') as f:
+            f.write(data)
+        for args in (['add', rel], ['commit', '-q', '-m', 'x']):
+            subprocess.run(['git', '-C', repo14w, *args], check=True, capture_output=True, env=env14w)
+        return subprocess.run(['git', '-C', repo14w, 'rev-parse', 'HEAD'], check=True, capture_output=True).stdout.decode('ascii').strip()
+
+    def popen14w(args: list[str], stdin: bytes = b'') -> subprocess.Popen:
+        p = subprocess.Popen([sys.executable, '-I', os.path.join(HERE, 'commit_gate.py'), *args], cwd=repo14w, env=env14w,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        p.stdin.write(stdin)
+        p.stdin.close()
+        return p
+
+    def hook14w(session: str) -> subprocess.Popen:
+        return popen14w([], json.dumps({'hook_event_name': 'PostToolUse', 'session_id': session, 'tool_name': 'Bash',
+                                        'tool_input': {'command': 'git commit -m x'}, 'cwd': repo14w}).encode('utf-8'))
+
+    def ended14w(p: subprocess.Popen) -> tuple[int, str]:
+        code = p.wait(60)
+        return code, (p.stdout.read() + p.stderr.read()).decode('utf-8', 'replace').strip()
+
+    def until14w(check, seconds: int = 30) -> bool:
+        limit = time.time() + seconds
+        while time.time() < limit:
+            if check():
+                return True
+            time.sleep(0.1)
+        return False
+
+    def state14w(commit: str) -> str | None:
+        return (commit_gate.load(commit) or {}).get('state')
+
+    def edit14w(commit: str, **fields) -> None:
+        """결과 파일을 직접 고치고 60초 전 것으로 만든다."""
+        result = commit_gate.load(commit)
+        result.update(fields, updated=result['updated'] - 60)
+        commit_gate.write_json(os.path.join(commit_gate.results_dir(), f'{commit}.json'), result)
+
+    def stop14w(session: str) -> tuple[int, str]:
+        return run_out('stop_check.py', {'hook_event_name': 'Stop', 'session_id': session, 'stop_hook_active': False, 'background_tasks': [],
+                                         'transcript_path': '', 'cwd': repo14w}, dict(env14w, CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR='1'))
+
+    def wait14w(commit: str) -> tuple[int, str]:
+        """이 프로세스 안에서 기다린다 (기다리는 시간을 줄여 재려고)."""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = commit_gate.wait_for(repo14w, commit)
+        return code, out.getvalue()
+
+    subprocess.run(['git', 'init', '-q', repo14w], check=True, capture_output=True)
+    commit14w(json.dumps({'suites': [{'name': 'app', 'paths': ['app.txt'], 'run': [
+        [sys.executable, '-c', "import sys; sys.exit(open('app.txt').read().startswith('bad'))"]]}]}).encode(), 'commit-gate.json')
+
+    # 훅과 함께 기다리면 실패는 기다리는 명령만 알린다
+    with commit_gate.RunLock() as lock:
+        lock.take(wait=True)
+        c = commit14w(b'bad1')
+        hook = hook14w('w1')
+        until14w(lambda: state14w(c) == 'waiting')
+        waiter = popen14w(['--wait', c])
+        until14w(lambda: hook.poll() is not None, 10)
+    hooked, (code, out) = ended14w(hook), ended14w(waiter)
+    expect_true('H14 --wait: 실패 알림은 한 번 (훅은 조용, 명령은 1)', hooked == (0, '') and code == 1 and '[H14 커밋 시험 실패 commit-gate:' + c[:10] in out, f'{hooked} {code} {out}')
+
+    # 명령이 뜨기 전에 이미 실패했고 훅은 아직 결과를 못 봤다
+    os.remove(commit_gate.waiter_path(c))
+    code, out = wait14w(c)
+    expect_true('H14 --wait: 막 끝난 실패도 훅은 조용', code == 1 and commit_gate.wait(c, 'w1', time.time()) == 0, f'{code} {out}')
+
+    # 기다리는 명령이 꺼지면 다음 턴 끝에 한 번 알린다
+    with commit_gate.RunLock() as lock:
+        lock.take(wait=True)
+        c = commit14w(b'bad2')
+        hook = hook14w('w2')
+        until14w(lambda: state14w(c) == 'waiting')
+        waiter = popen14w(['--wait', c])
+        hooked = ended14w(hook)
+        waiter.kill()
+        ended14w(waiter)
+    until14w(lambda: state14w(c) == 'failed')
+    edit14w(c)
+    first, again = stop14w('w2'), stop14w('w2')
+    expect_true('H14 --wait: 명령이 꺼지면 턴 끝 알림이 한 번만', hooked == (0, '') and 'commit-gate:' + c[:10] in first[1] and again == (0, ''), f'{hooked} {first} {again}')
+
+    c = commit14w(b'good1')
+    hook = hook14w('w3')
+    until14w(lambda: state14w(c) is not None)
+    waiter = popen14w(['--wait', 'HEAD'])
+    hooked, (code, out) = ended14w(hook), ended14w(waiter)
+    expect_true('H14 --wait: 통과면 훅은 조용하고 명령은 0', hooked == (0, '') and code == 0 and '통과 commit-gate:' + c[:10] in out, f'{hooked} {code} {out}')
+
+    # 짧은 커밋 id로 기다리는 사이 뒤 커밋이 이어받는다
+    with commit_gate.RunLock() as lock:
+        lock.take(wait=True)
+        c = commit14w(b'good2')
+        hook = hook14w('w4')
+        until14w(lambda: state14w(c) == 'waiting')
+        waiter = popen14w(['--wait', c[:9]])
+        ended14w(hook)  # 기다리는 명령이 앞 커밋을 보고 있다
+        later = commit14w(b'1', 'other.txt')
+        hook = hook14w('w4')
+        until14w(lambda: state14w(c) == 'dropped')
+    hooked, (code, out) = ended14w(hook), ended14w(waiter)
+    expect_true('H14 --wait: 이어받은 뒤 커밋의 결과로 끝남 (짧은 id)', hooked == (0, '') and code == 0 and later[:10] + '이 이어받음' in out
+                and '통과 commit-gate:' + later[:10] in out, f'{hooked} {code} {out}')
+
+    edit14w(later, state='running')
+    code, out = wait14w(later)
+    expect_true('H14 --wait: 실행기가 꺼졌으면 3', code == 3 and '끝나지 못했다' in out, f'{code} {out}')
+
+    commit_gate.NO_RECORD_SECONDS = 1
+    code, out = wait14w(commit14w(b'2', 'other.txt'))
+    expect_true('H14 --wait: 시험 기록이 없는 커밋이면 3', code == 3 and '기록이 없다' in out, f'{code} {out}')
+    code, out = ended14w(popen14w(['--wait', 'no-such']))
+    expect_true('H14 --wait: 없는 커밋은 실패(1)가 아니라 3', code == 3 and 'no-such' in out, f'{code} {out}')
+
+    # 꺼진 명령이 남긴 표시는 결과를 치울 때 지우고, 기다리는 중인 표시는 둔다
+    for name, older in (('a' * 40, 60), ('b' * 40, 0)):
+        with open(commit_gate.waiter_path(name), 'w'):
+            pass
+        os.utime(commit_gate.waiter_path(name), (time.time() - older,) * 2)
+    commit_gate.prune()
+    expect_true('H14 --wait: 멈춘 표시만 치움', [os.path.exists(commit_gate.waiter_path(n * 40)) for n in 'ab'] == [False, True])
+finally:
+    remove_tree(repo14w)
