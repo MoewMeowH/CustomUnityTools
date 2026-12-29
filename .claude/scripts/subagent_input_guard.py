@@ -12,11 +12,9 @@
   - 못 여는 폴더는 예외 → 막는다.
 - 경로 해석은 '이 프로젝트 subagent_in/ 밖' 검사에만 쓴다 (다른 프로젝트 · ..): 밖이면 막는다.
 - 실패하면 막는다: 통과 판정일 때만 exit 0, 그 밖(예외 포함)은 exit 2. python이 없거나 스크립트를 못 찾으면 훅 명령의 `|| exit 2`가 막는다.
-- 검사 뒤에 생긴 파일은 못 막는다 — 부르기 전에 복사를 끝내고, 도는 동안 subagent_in/에 복사하지 않는다 (CLAUDE.md 서브에이전트 입력 규칙).
+- 검사 뒤에 생긴 파일은 못 막는다 — 부르기 전에 복사를 끝내고, 도는 동안 subagent_in/에 복사하지 않는다 (subagent-rules.md "입력").
 - 입력 준비물 (Agent · Task의 subagent_type, SendMessage는 보지 않음 — 폴더는 처음 부를 때 봤다):
-  - self · perf · security-reviewer: 위임 메시지에 실제로 있는 subagent_in/<폴더>가 있어야 하고, 그 폴더에 REVIEW_GUIDELINES.md가 있어야 한다.
-  - 위 셋 · direction-reviewer · evidence-collector: .claude/mistakes/<이름>.md에 항목(HTML 주석 밖 '- ' 줄)이
-    있으면 폴더에 _SUBAGENT_MISTAKES.md가 있어야 한다.
+  - self · security-reviewer: 위임 메시지에 실제로 있는 subagent_in/<폴더>가 있어야 하고, 그 폴더에 REVIEW_GUIDELINES.md가 있어야 한다.
 - web-searcher 위임 메시지(밖으로 나가는 검색어의 원천)와 모든 SendMessage 글(받는 쪽 종류를 알 수 없음): 비밀 · 개인 값 · 프로젝트 패턴 ·
   펼친 사용자 폴더 경로가 있으면 막는다 (push_guard.outbound_hits). 다른 서브에이전트의 첫 위임(로컬 작업)은 보지 않는다.
 
@@ -43,10 +41,7 @@ PATH = re.compile(rf'(?P<pre>(?:[A-Za-z]:)?(?:{SEG})?(?:[\\/]{SEG})*[\\/])?(?<!\
                   re.IGNORECASE)
 GIT_BASH_DRIVE = re.compile(r'^/([A-Za-z])/')
 # 리뷰 지침(REVIEW_GUIDELINES.md)을 받는 검토형 서브에이전트
-GUIDELINE_AGENTS = {'self-reviewer', 'perf-reviewer', 'security-reviewer'}
-# subagent_in/ 폴더에서 자료를 읽는 서브에이전트 — 실수 목록이 있으면 사본도 받는다 (web-searcher는 파일을 못 읽어 위임 메시지에 붙인다)
-PREPARED_AGENTS = GUIDELINE_AGENTS | {'direction-reviewer', 'evidence-collector'}
-MISTAKES_COPY = '_SUBAGENT_MISTAKES.md'
+GUIDELINE_AGENTS = {'self-reviewer', 'security-reviewer'}
 
 
 def deny(reason: str) -> None:
@@ -113,26 +108,13 @@ def scan(base: str) -> None:
                     stack.append(entry.path)
 
 
-def has_mistakes(root: str, agent: str) -> bool:
-    """.claude/mistakes/<이름>.md에 항목(HTML 주석 밖 '- ' 줄)이 있는가."""
-    path = os.path.join(root, '.claude', 'mistakes', agent + '.md')
-    if not os.path.isfile(path):
-        return False
-    with open(path, encoding='utf-8-sig') as f:
-        body = re.sub(r'<!--.*?-->', '', f.read(), flags=re.DOTALL)
-    return any(line.startswith('- ') for line in body.splitlines())
-
-
-def check_prepared(agent: str, runs: list[str], root: str) -> None:
-    """서브에이전트 공통 규칙의 입력 준비물: 리뷰 지침 · 실수 목록 사본."""
-    if agent in GUIDELINE_AGENTS and not runs:
+def check_prepared(agent: str, runs: list[str]) -> None:
+    """검토형 서브에이전트의 입력 준비물: 실제로 있는 폴더와 그 안의 리뷰 지침."""
+    if not runs:
         deny(f"{agent} 위임 메시지에 실제로 있는 {INPUT_DIR}/<날짜>_<주제>/ 폴더가 없다 — 입력을 명령으로 준비한 뒤 경로를 넘긴다 (review_prep.py · subagent_copy.py — .claude/commands/subagent-rules.md).")
-    mistakes = has_mistakes(root, agent)
     for run in runs:
-        if agent in GUIDELINE_AGENTS and not os.path.isfile(os.path.join(run, 'REVIEW_GUIDELINES.md')):
+        if not os.path.isfile(os.path.join(run, 'REVIEW_GUIDELINES.md')):
             deny(f"'{run}'에 REVIEW_GUIDELINES.md가 없다 — review_prep.py <주제> --sub {agent}로 준비하면 함께 들어간다 (.claude/commands/subagent-rules.md).")
-        if mistakes and not os.path.isfile(os.path.join(run, MISTAKES_COPY)):
-            deny(f"'{run}'에 {MISTAKES_COPY}가 없다 — .claude/mistakes/{agent}.md에 항목이 있다. review_prep.py --sub {agent} · subagent_copy.py --agent {agent}가 함께 넣는다 (.claude/commands/subagent-rules.md).")
 
 
 def check(data: dict) -> None:
@@ -147,7 +129,7 @@ def check(data: dict) -> None:
     found = [t for t in texts(ti) if MENTION.search(t)]
     if not found:
         if agent in GUIDELINE_AGENTS:
-            check_prepared(agent, [], root)
+            check_prepared(agent, [])
         return
     base = norm(os.path.join(root, INPUT_DIR))
     runs = []
@@ -161,8 +143,8 @@ def check(data: dict) -> None:
                 runs.append(target)
     if os.path.isdir(base):
         scan(base)
-    if agent in PREPARED_AGENTS:
-        check_prepared(agent, runs, root)
+    if agent in GUIDELINE_AGENTS:
+        check_prepared(agent, runs)
 
 
 def main() -> None:

@@ -4,7 +4,7 @@
   HB_Chat(Agent SDK)은 보고를 SubagentHandback 도구 호출로 넘겨 last_assistant_message가 비므로, 그때는 agent_transcript_path의 마지막 보고 호출 message를 본다.
   입력의 session_id는 부모 세션 id다 (실측 — Stop 훅과 같은 키).
 - 대상 · 검사:
-  - self-reviewer · perf-reviewer · security-reviewer · direction-reviewer: '## 지적' · '## 읽은 파일' 절, 읽은 파일 줄은 '- '로 시작하고
+  - self-reviewer · security-reviewer · direction-reviewer: '## 지적' · '## 읽은 파일' 절, 읽은 파일 줄은 '- '로 시작하고
     subagent_in/ 안 (run_mode_guard H4와 같은 검사).
   - evidence-collector: '## 읽은 파일' · '## 요약' 절, 읽은 파일 줄은 subagent_in/ 안.
   - 그 밖의 서브에이전트는 보지 않는다.
@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I는 스크�
 from hook_common import add_pending, log_warning, read_input  # noqa: E402
 from run_mode_guard import READ_HEAD, ANY_HEAD, read_item_ok, self_review_problem  # noqa: E402
 
-REVIEWERS = {'self-reviewer', 'perf-reviewer', 'security-reviewer', 'direction-reviewer'}
+REVIEWERS = {'self-reviewer', 'security-reviewer', 'direction-reviewer'}
 SUMMARY_HEAD = re.compile(r'(?m)^[ \t]{0,3}#{2,}[ \t]+요약')
 
 

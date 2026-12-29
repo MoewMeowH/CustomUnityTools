@@ -17,7 +17,6 @@ ok = True
 tmp = tempfile.mkdtemp(prefix='hb-reviewprep-')
 proj = os.path.join(tmp, 'proj')        # 명령을 돌리는 프로젝트 (review_tmp · subagent_in이 생기는 곳)
 repo = os.path.join(tmp, 'repo')        # 대상 저장소
-mistakes = os.path.join(tmp, 'mistakes')
 
 
 def expect(name, cond, detail=''):
@@ -41,15 +40,14 @@ def write(root, rel, data):
 
 def run(*args, root=repo):
     r = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'review_prep.py'), *args, *(['--root', root] if root else [])],
-                       capture_output=True, cwd=proj, env=dict(os.environ, HB_SUBAGENT_MISTAKES_DIR=mistakes))
+                       capture_output=True, cwd=proj)
     return r.returncode, (r.stdout + r.stderr).decode('utf-8', 'replace')
 
 
 def run_patched(patch, *args, root=repo):
     """review_prep을 불러 patch(파이썬 글, 모듈은 r)를 먼저 돌린 뒤 main을 부른다 — 겹친 실행 · 모르는 예외를 흉내 낸다."""
     body = f'import os, sys; sys.dont_write_bytecode = True; sys.path.insert(0, {HERE!r}); import review_prep as r\n{patch}\nsys.argv = ["review_prep.py", *sys.argv[1:]]; r.main()'
-    p = subprocess.run([sys.executable, '-I', '-c', body, *args, '--root', root], capture_output=True, cwd=proj,
-                       env=dict(os.environ, HB_SUBAGENT_MISTAKES_DIR=mistakes))
+    p = subprocess.run([sys.executable, '-I', '-c', body, *args, '--root', root], capture_output=True, cwd=proj)
     return p.returncode, (p.stdout + p.stderr).decode('utf-8', 'replace')
 
 
@@ -72,9 +70,6 @@ try:
     os.makedirs(proj)
     os.makedirs(repo)
     write(proj, 'REVIEW_GUIDELINES.md', '# 프로젝트 지침\n')
-    write(mistakes, 'self-reviewer.md', '# 실수\n\n- 하나 (시험)\n')
-    write(mistakes, 'security-reviewer.md', '# 실수\n\n- 둘 (시험)\n')
-    write(mistakes, 'perf-reviewer.md', '# 실수\n\n<!--\n- 주석\n-->\n')
     git('init', '-q', '-b', 'main')
     for rel, data in (('src/a.cs', 'a1\na2\n'), ('src/한글 이름.cs', 'h1\n'), ('other/b.cs', 'b1\n'), ('.claude/rules.md', 'r1\n'),
                       ('CLAUDE.md', 'c1\n'), ('docs/plans/p.md', 'p1\n'), ('.env', 'K=1\n'), ('.gitignore', 'ignored/\n')):
@@ -119,18 +114,15 @@ try:
     expect('사본에서 빠진 지시 파일은 target/에 이름 바꿔', has(box, 'target/.claude-files/rules.md') and has(box, 'target/CLAUDE.md.txt')
            and 'target/.claude-files/rules.md ← .claude/rules.md' in out and not has(box, 'repo/CLAUDE.md'), out)
     expect('지시 폴더의 바뀌지 않은 이웃 파일이 빠진 것을 알림', '바뀌지 않은 파일' in out and '/repo/.claude\n' in out.replace('\r', '') and 'subagent_copy.py --out subagent_in/' in out, out)
-    text = read(os.path.join(box, '_SUBAGENT_MISTAKES.md'))
-    expect('실수 목록 둘은 제목으로 이어 붙임', '## self-reviewer' in text and '- 하나' in text and '## security-reviewer' in text and '- 둘' in text, text)
     expect('사본은 --path로 좁히지 않음 (호출부를 찾게)', has(box, 'repo/other/b.cs'))
     code, out = run('copy', '--path', 'src/a.cs', '--copy', 'other', '--sub', 'self-reviewer')
     box = find('subagent_in', 'copy') or tmp
     expect('--copy면 그 폴더와 --path만', code == 0 and has(box, 'repo/other/b.cs') and has(box, 'repo/src/a.cs') and not has(box, 'repo/src/한글 이름.cs'), out)
 
     write(repo, 'REVIEW_GUIDELINES.md', '# 대상 저장소 지침\n')
-    code, out = run('perf', '--sub', 'perf-reviewer')
-    box = find('subagent_in', 'perf') or tmp
-    expect('대상 저장소 지침이 먼저 · 항목 없는 실수 목록은 안 넣음', code == 0 and '대상 저장소' in read(os.path.join(box, 'REVIEW_GUIDELINES.md'))
-           and not has(box, '_SUBAGENT_MISTAKES.md'), out)
+    code, out = run('guide', '--sub', 'security-reviewer')
+    box = find('subagent_in', 'guide') or tmp
+    expect('대상 저장소 지침이 먼저', code == 0 and '대상 저장소' in read(os.path.join(box, 'REVIEW_GUIDELINES.md')), out)
     code, out = run('trace', '--sub', 'evidence-collector')
     expect('evidence-collector만이면 지침을 안 넣음', code == 0 and not has(find('subagent_in', 'trace') or tmp, 'REVIEW_GUIDELINES.md'), out)
     code, out = run('nodiff', '--no-diff', '--sub', 'self-reviewer', '--path', 'src')

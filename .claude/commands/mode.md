@@ -1,33 +1,48 @@
 ---
-description: 외부 에이전트 모드를 실행한다 (design_main, research_main 등). `run_mode`를 부르기 전에 읽는다. crash_main · research_main · design_high · work_main · 성능 리뷰 절차와 에이전트(모델) 교체는 옆 파일 mode-steps.md
+description: 외부 에이전트 모드를 실행한다 (design_main, research_main 등). `run_mode`를 부르기 전에 읽는다
 argument-hint: <모드 이름> [종류] [second] <요청>
 ---
 
 인자: $ARGUMENTS
-- 첫 단어가 모드 이름, 나머지가 요청. `review_main` · `sub_main`이면 그 뒤의 종류(code · perf, self · perf · security · direction)는 `kind`로, `second`는 `second: true`로 넘긴다 (예: `/mode review_main perf second <요청>`).
+- 첫 단어가 모드 이름, 나머지가 요청. `review_main` · `sub_main`이면 그 뒤의 종류는 `kind`로, `second`는 `second: true`로 넘긴다 (예: `/mode review_main perf second <요청>`).
 - 합치기 전 이름이면 새 이름으로 바꿔 부르고 한 줄로 알린다: `review_high` = `review_main` second · `perf_main` = `review_main` perf · `perf_high` = `review_main` perf second · `sub_<종류>` = `sub_main` <종류>.
 - 모드 이름이 없거나 모르는 이름이면 `list_modes`로 확인해 보여주고 멈춘다.
 
-1. 요청에 필요한 자료를 모은다. CLAUDE.md "input — 독립성"과 아래 "run_mode 공통 규칙"대로 최소한만.
+1. 요청에 필요한 자료를 모은다. 아래 "독립성"과 "run_mode 공통 규칙"대로 최소한만.
    - **`research_main` · `crash_main` · `design_high` · `work_main` · 성능 리뷰(`review_main`(perf))이거나 에이전트(모델)를 바꾸면 `.claude/commands/mode-steps.md`의 해당 절을 읽고 따른다.**
 2. 네 판단이 필요한 모드(design_* 등)면 너의 의견을 먼저 정리해두되 input에는 넣지 않는다.
-3. `run_mode` 실행. `reason`에 부른 이유 한 줄. `[ownReview 필수]` 모드면 2에서 정리한 너의 의견 원문을 `ownReview`에 넣는다.
+3. `run_mode` 실행 (`reason` · `ownReview`는 아래 "판단 근거").
 4. 결과 정리:
    - design_*: 반론과 검증 결과를 반영해 최종 권고와 이유
    - research_main: 채택 후보와 다음 행동
 
+## 모드 이름
+
+* 모드 이름은 `{종류}_{등급}`(lite · main · high), 단계 모드는 `{종류}_{단계}`다. 모를 때만 `list_modes`를 부른다.
+* 리뷰 모드는 둘이다 — 외부 리뷰 `review_main`, Codex 리뷰 `sub_main`. 관점은 인자 `kind`로 고른다: `review_main`은 code(기본) · perf, `sub_main`은 self(기본) · perf · security · direction. 규칙과 명령 파일에서 `review_main`(perf)처럼 괄호 안은 `kind`다. `review_main`에 `second=true`를 넣으면 다른 회사 검토자(neon)도 동시에 돈다.
+* `review_main`(code)은 사용자가 교차 리뷰를 골랐을 때 `/cross-review` 절차로만, `preflight_*`는 `/preflight`로만 부른다.
+
+## 독립성
+
+외부 에이전트 · Codex 리뷰(`sub_main`) · 서브에이전트에게 넘기는 글 모두에 적용한다. 목적 · 의도 · 제약 · 자료만 쓰고 너의 리뷰 · 결론 · 선호는 넣지 않는다.
+* 검증 결과도 결론이다 — "시험 N개 통과 · 실측했다 · 안전하다 · 문제없다 · ~라서 괜찮다"를 넣지 않는다. 리뷰어가 코드에서 확인할 수 있는 사실도 쓰지 않는다 (넣으면 그 부분을 덜 의심한다).
+* 코드로 알 수 없는 실측값(외부 도구 버전 · 측정 수치)은 값만 쓴다 (예: "codex 0.165.0" O, "그래서 격리됨" X).
+* 의도는 "무엇을 바꾸려는지"만 — 사용자 결정은 원문 인용, "왜 맞는지"는 쓰지 않는다.
+* 결함 리뷰(`review_main` · direction이 아닌 `sub_main` · 검토형 서브에이전트)에는 요청 · 계획서 원문을 넣지 않는다 — 넣으면 "계획대로인가"로 쏠린다. 원문은 방향 리뷰(`sub_main`(direction))에만. 한 리뷰어에 둘 다 줘야 하면 input 첫 줄에 "코드 결함 찾기가 먼저, 원문은 결함인가 의도인가를 가를 때만 참고"를 쓴다.
+
 ## run_mode 공통 규칙
 
-`run_mode`를 부르는 모든 경우(이 명령 · `/cross-review` · `/self-review` Codex 리뷰 · 직접 호출)에 적용한다. 독립성 · diff 파일은 CLAUDE.md "input — 독립성".
+`run_mode`를 부르는 모든 경우(이 명령 · `/cross-review` · `/self-review` Codex 리뷰 · 직접 호출)에 적용한다.
 
 ### input · context
-* **코드는 `context`로**: 디스크에 있는 코드는 input에 다시 쓰지 말고 `context`에 `{path, startLine, endLine}`(프로젝트 루트 기준, 끝 줄 포함)으로 넘긴다. 서버가 줄 번호와 함께 붙인다. input에는 목적·의도·제약과 디스크에 없는 자료(설계안, 요약)만 쓴다.
+* **diff는 파일로**: 리뷰 대상이 변경(diff)이면 `python -I .claude/scripts/review_prep.py <주제>`가 만든 `review_tmp/<날짜>_<주제>.diff`를 `context` **첫 항목**(파일 전체 범위)으로 넘긴다 — 인덱스를 건드려 손으로 만들지 않는다. input에 diff 본문을 다시 쓰지 않는다. 리뷰가 끝나면 지운다.
+* **코드는 `context`로**: 디스크에 있는 코드는 input에 다시 쓰지 말고 `context`에 `{path, startLine, endLine}`(프로젝트 루트 기준, 끝 줄 포함)으로 넘긴다. 서버가 줄 번호와 함께 붙인다. input에는 디스크에 없는 자료(설계안, 요약)만 더한다.
 * **범위**: 변경 부분 + 판단에 필요한 주변 코드. 문맥이 모자라 생기는 오판이 더 비싸므로, 지나치게 좁게 자르지 않는다. 빠지기 쉬운 것을 먼저 챙긴다:
   ① 변경 코드가 쓰는 타입 · 레코드 · 인터페이스의 **정의** ② 바뀐 메서드의 **호출부**와 같은 클래스의 연관 메서드(초기화 · 해제 · 수명주기 · 이벤트 해제부 · 직렬화 필드 선언) ③ 동작을 정하는 **설정**(asmdef · appsettings 키 · modes.json 항목) ④ 바뀐 동작을 검사하는 **테스트**.
   * 새 파일 · 짧은 파일(대략 300줄 이하)은 자르지 말고 파일 전체 (`endLine` = 실제 줄 수 — 넘으면 서버가 거절한다).
   * 리뷰 입력은 보통 상한의 1/3 안팎이다 — 첨부를 아끼지 않되 **상한의 절반 안쪽**으로 둔다 (followUp은 원래 프롬프트 + 응답 + 보충이 같은 상한 안에 들어가야 한다). `run_mode` 결과 둘째 줄 `첨부 … / 상한 … (K%)`로 여유를 본다 (절반을 넘으면 `followUp 여유 적음`이 붙는다). `[입력이 너무 깁니다]`로 거절되면 범위를 줄여 1회 다시 부른다.
   * 큰 파일을 범위로 자를 때는 using 목록, 자동 생성 코드, 무관한 메서드를 뺀다.
-* **판단 근거는 기록 인자로**: `reason`에 이 모드를 부른 이유를 한 줄로 항상 넣는다. `list_modes`에 `[ownReview 필수]`가 붙은 모드에는 결과를 보기 전에 완성한 너의 리뷰 원문을 `ownReview`로 넣는다. 둘 다 에이전트에게 가지 않고 기록·대시보드에만 남으므로, input에는 여전히 넣지 않는다.
+* **판단 근거는 기록 인자로**: `reason`에 부른 이유 한 줄을 항상 넣는다. `list_modes`에 `[ownReview 필수]`가 붙은 모드에는 결과를 보기 전에 완성한 너의 의견 원문을 `ownReview`로 넣는다. 둘 다 에이전트에게 가지 않고 기록·대시보드에만 남는다.
 * `files`에 대상 파일 경로(프로젝트 루트 기준, 가능하면 `path:line`)를 넣는다. 에이전트에게는 전달되지 않고 기록용이다.
 
 ### 프로젝트 루트 밖의 코드
@@ -52,12 +67,12 @@ argument-hint: <모드 이름> [종류] [second] <요청>
 2. **한 에이전트만 지적** — 코드를 다시 확인하고 타당/부당 판정과 이유
 3. **Claude만 지적** — 그대로 유지
 4. **의견 충돌** — 양쪽 근거를 나란히 두고 사용자에게 판단 요청
-5. **판정 기록** — 종합을 마치면 `record_verdicts`로 지적마다 판정을 남긴다 (대시보드 판정 화면의 채택률·채택 1건당 비용 원본). 서브에이전트로 한 `/self-review`는 runId 대신 `selfReview` (그 명령 파일 4단계).
+5. **판정 기록** — 종합을 마치면 `record_verdicts`로 지적마다 판정을 남긴다 (대시보드 판정 화면의 채택률·채택 1건당 비용 원본). 서브에이전트로 한 `/self-review`는 `self-review.md` 4단계.
    * `verdict`: `adopted`(채택) · `partial`(부분 채택) · `rejected`(기각) · `deferred`(보류) · `duplicate`(중복). 채택이 아니면 `reason` 필수.
    * `steps`: 그 지적을 낸 단계 번호들 (`### N.`). 여럿이 같이 지적했으면 모두 넣는다. **Claude만 지적한 것도 `steps` 없이 남긴다** (에이전트가 놓친 것).
    * `claudeAlsoFound`: ownReview에도 있던 지적이면 true.
    * 보류는 결론이 나면 같은 `findingKey`로 다시 쓴다. 사용자가 판정을 뒤집으면 같은 키로 다시 쓰고 `reason`에 "사용자 판정"을 적는다.
-   * 지적이 하나도 없었던 실행은 남길 것이 없다 (대시보드에 "판정 없는 실행"으로 보인다).
+   * 지적이 하나도 없었던 실행은 남길 것이 없다.
    * 구조화된 결과(지적 ID `1-F2` 형식)면 `findingIds`를 쓴다. `findingKey`는 첫 ID, `summary`·`steps`·`file`·`severity`는 비워도 서버가 채운다.
    * 결과 끝의 `겹침 후보`는 위치만 가까운 것이다. 같은 문제인지 확인해 같으면 한 판정에 `findingIds`로 묶고, 다르면 따로 남긴다.
    * 결과에 `[경고] 구조화 출력 해석 실패`가 있으면 원문을 잘라 `steps`로 남긴다.
@@ -76,8 +91,8 @@ argument-hint: <모드 이름> [종류] [second] <요청>
 ### 반복 호출 · 실패
 같은 모드를 반복 호출하기 전에 "이번 호출이 결론을 바꿀 수 있는가"를 먼저 따진다. 수정 후 재리뷰는 변경이 큰 경우에만 한다.
 
-에이전트가 틀렸다고 판단되면 근거와 함께 기각한다. `[`로 시작하는 실패·상한 메시지가 오면 한 줄로 알리고 네 판단만으로 진행한다. 단 입력 상한 거절(`[입력이 너무 깁니다]`)은 실행 전 거절이라 범위를 줄여 1회 다시 부른다 (위 "범위").
+에이전트가 틀렸다고 판단되면 근거와 함께 기각한다. `[`로 시작하는 실패·상한 메시지가 오면 한 줄로 알리고 네 판단만으로 진행한다 (입력 상한 거절은 위 "범위").
 
 `[실패] Quota`(구독 한도 소진) 뒤에는 바로 재실행하지 않는다. 대체 에이전트는 없다 (API 에이전트는 두지 않는다).
 * Codex 단계(review_main · design · preflight 등 sol 자리): 사용자에게 알리고, 한도가 초기화된 뒤에 다시 부른다. 일괄 실행(골든 반복 등)은 가장 작은 호출 1회로 정상인지 확인한 다음에 한다.
-* `sub_main`(Codex 리뷰)은 묻지 않고 서브에이전트로 대신한다 (`/self-review` "Codex 리뷰"). 서버가 Quota 뒤 1시간 동안은 호출 없이 `[실패] Quota (최근)`를 돌려주고, 그 뒤 첫 리뷰가 확인 호출이 된다.
+* `sub_main`(Codex 리뷰)은 **묻지 않고** 서브에이전트로 대신하고(순서는 `self-review.md` "Codex 리뷰"), 결과 보고 · 작업 로그에 "한도 소진으로 서브에이전트 사용"을 적는다. 서버가 Quota 뒤 1시간 동안은 호출 없이 `[실패] Quota (최근)`를 돌려주고, 그 뒤 첫 리뷰가 확인 호출이 된다.

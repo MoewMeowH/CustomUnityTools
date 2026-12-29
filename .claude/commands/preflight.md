@@ -87,7 +87,7 @@ disable-model-invocation: true
 - 최종 코드가 컴파일되는지 확인할 수 있으면 확인한다.
 - **대조 단계 (P5 전, 외부 모델 호출 없음):** 최종 코드를 다 쓴 뒤 `p4_report.md`에 대조표를 쓴다. 합치면서 요구사항이 빠지는 것을 막는다.
   - **근거 수집은 `evidence-collector` 서브에이전트(Opus)에 맡긴다** — 자기가 쓴 코드를 자기가 대조하면 놓치기 쉽다.
-    1. `.claude/commands/subagent-rules.md`를 읽고, `python -I .claude/scripts/subagent_copy.py --out subagent_in/<날짜>_<주제> --agent evidence-collector <폴더>/request.md <폴더>/confirmed.md <폴더>/final_code`로 복사한다 (폴더 구조 · SHA-256 · 실수 목록까지 한 번에). P1~P3 원문·p4_report는 넣지 않는다 (서브에이전트는 이 폴더 밖을 읽지 못한다, 훅).
+    1. `.claude/commands/subagent-rules.md`를 읽고, `python -I .claude/scripts/subagent_copy.py --out subagent_in/<날짜>_<주제> <폴더>/request.md <폴더>/confirmed.md <폴더>/final_code`로 복사한다 (폴더 구조 · SHA-256까지 한 번에). P1~P3 원문·p4_report는 넣지 않는다 (서브에이전트는 이 폴더 밖을 읽지 못한다, 훅).
     2. 위임 메시지에는 그 폴더 경로와 "확정 사항 전부를 상태 5종(정적 확인 · 실행 확인 필요 · 자료 부족 · 다름 · 못 찾음)으로"만 쓴다.
     3. 결과가 표 형식을 어겼거나 중단됐거나 `## 읽은 파일`에 폴더 밖 경로가 있으면 멈추고 사용자에게 알린다.
     4. 지휘자는 그 표를 바탕으로 아래 대조표를 쓴다. `다름`·`못 찾음`은 코드로 직접 확인해 고치거나 "버린 것"에 이유를 쓴다. `실행 확인 필요`는 테스트로 확인한다. 서브에이전트의 표를 통과 판정으로 쓰지 않는다.

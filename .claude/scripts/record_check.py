@@ -6,7 +6,7 @@
   - 사용자가 직접 짜는 방향서(앞쪽에 '# 방향서: …' 또는 '구현: 사용자' 한 줄)면 위 절 대신 /self-review trace가 읽는 꼴을 본다 (Edit도 — 저장된 파일로):
     '구현: 사용자' 줄, '## 요구 사항' 절, 그 절의 줄이 'R1. …' 꼴이고 번호가 1부터 이어지는지.
   - docs/worklog/*.md를 새로 쓸 때(Write, _archive_ 제외): 첫 줄에 계획서 링크(../plans/).
-  - MISTAKES.md · .claude/mistakes/*.md에 새로 들어가는 '- ' 줄: '- 하지 말 것 → 대신 할 것 (YYYY-MM-DD, 출처)' 꼴.
+  - MISTAKES.md에 새로 들어가는 '- ' 줄: '- 하지 말 것 → 대신 할 것 (YYYY-MM-DD, 출처)' 꼴.
 - H13 서브에이전트 정의: .claude/agents/*.md(project-files 원본 포함)를 쓰면 그 폴더로 check_agents.py를 돌리고, 실패면 출력을 경고로.
 - 경고는 hook_warnings.jsonl에 남기고 additionalContext로 알린다. 실패해도 막지 않는다: 늘 exit 0.
 
@@ -91,8 +91,8 @@ def problems(tool: str, ti: dict) -> list[tuple[str, str, str]]:
         first = texts[0].lstrip(chr(0xFEFF)).split('\n', 1)[0]
         if '../plans/' not in first:
             out.append(('H12', 'worklog-link', f'작업 로그 {name}의 첫 줄에 계획서 링크(../plans/…)가 없다 — /record-rules 3단계: 짝 파일 첫 줄에 계획서 링크.'))
-    if name == 'MISTAKES.md' or (parent == 'mistakes' and grand == '.claude'):
-        # 주석 밖 '- ' 줄만 항목이다 (subagent_copy · subagent_input_guard와 같은 기준). 쓴 뒤 디스크 파일에서 주석을 걷고, 이번에 들어간 줄만 본다
+    if name == 'MISTAKES.md':
+        # 주석 밖 '- ' 줄만 항목이다. 쓴 뒤 디스크 파일에서 주석을 걷고, 이번에 들어간 줄만 본다
         try:
             with open(path, encoding='utf-8-sig') as f:
                 items = {l.strip() for l in COMMENT.sub('', f.read()).split('\n') if l.startswith('- ')}

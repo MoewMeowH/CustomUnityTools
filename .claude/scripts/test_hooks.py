@@ -100,7 +100,7 @@ with ThreadPoolExecutor(max_workers=8) as pool:
         code, out, took = job.result()
         ok &= code == 0
         print(out, end='')
-        print('----' if code == 0 else 'FAIL', title.strip('# ─'), f'{took:.1f}초')
+        print('----' if code == 0 else 'FAIL', title.strip('# ─'), f'{took:.1f}초', flush=True)  # 뒤 묶음이 멈춰 끊겨도 여기까지는 남게
 print('ALL', ok)
 sys.exit(0 if ok else 1)
 
@@ -592,9 +592,6 @@ try:
     expect('H4 읽은 파일의 설명 줄은 계속 막음 (10-22 실사용 차단 문구)', h3('review_main', tag, good + explain + '## 비고\n- 없음\n'), 2, 'subagent_in/ 밖')
     expect('H4 두 번째 읽은 파일 절의 폴더 밖 경로', h3('review_main', tag, good + '## 비고\n- 없음\n## 읽은 파일\n- docs/worklog.md:1-5\n'), 2, 'subagent_in/ 밖')
     # 검토형 서브에이전트 추가
-    expect('H4 perf-reviewer 태그', h3('review_main perf', '[ownReview:perf-reviewer] 이유', good), 0)
-    expect('H4 perf-reviewer 요약은 막음', h3('review_main perf', '[ownReview:perf-reviewer] 이유', '## 지적\n- C1 요약'), 2, 'perf-reviewer 결과 원문이 아니다')
-    expect('H4 perf-reviewer 태그인데 kind 없음', h3('review_main', '[ownReview:perf-reviewer] 이유', good), 2, 'kind에 "perf"')
     both = good + '\n' + good
     expect('H4 두 서브에이전트 이어 붙임', h3('review_main', '[ownReview:self-reviewer+security-reviewer] 이유', both), 0)
     expect('H4 두 서브에이전트인데 결과 하나', h3('review_main', '[ownReview:self-reviewer+security-reviewer] 이유', good), 2, "'## 지적' 절이 1개")
@@ -760,25 +757,16 @@ try:
     expect('H6 prompt가 문자열 아님 (언급 있음)', run('subagent_input_guard.py', {'tool_name': 'Agent', 'tool_input': {'prompt': {'folder': 'subagent_in/2026-10-27_x'}}}, env6), 2, '[입력 차단]')
     os.remove(p)
     expect('H6 깨진 입력은 막음', (lambda r: (r.returncode, r.stderr.decode('utf-8', 'replace')))(subprocess.run([sys.executable, '-I', os.path.join(HERE, 'subagent_input_guard.py')], input=b'{', capture_output=True, env=env6)), 2)
-    # 입력 준비물: 리뷰 지침 · 실수 목록 사본
+    # 입력 준비물: 폴더 · 리뷰 지침
     expect('H6 self-reviewer 지침 없음', h6(rel, agent='self-reviewer'), 2, 'REVIEW_GUIDELINES.md')
-    expect('H6 perf-reviewer 지침 없음 (Windows 경로)', h6(win, agent='perf-reviewer'), 2, 'REVIEW_GUIDELINES.md')
+    expect('H6 security-reviewer 지침 없음 (Windows 경로)', h6(win, agent='security-reviewer'), 2, 'REVIEW_GUIDELINES.md')
     expect('H6 self-reviewer 폴더 언급 없음', h6('대상: src/a.cs', agent='self-reviewer'), 2, '폴더가 없다')
     expect('H6 self-reviewer 없는 폴더', h6('폴더: subagent_in/없는폴더/', agent='self-reviewer'), 2, '폴더가 없다')
     put('subagent_in/2026-10-27_x/REVIEW_GUIDELINES.md')
     expect('H6 self-reviewer 지침 있음', h6(rel, agent='self-reviewer'), 0)
     expect('H6 SendMessage는 준비물 안 봄', run('subagent_input_guard.py', {'tool_name': 'SendMessage', 'tool_input': {'to': 'a1', 'message': '대상: x'}}, env6), 0)
-    os.makedirs(os.path.join(proj6, '.claude', 'mistakes'))
-    mk = os.path.join(proj6, '.claude', 'mistakes', 'self-reviewer.md')
-    open(mk, 'w', encoding='utf-8').write('# self-reviewer 실수\n<!--\n- 주석 안 예시\n-->\n')
-    expect('H6 실수 목록이 주석뿐', h6(rel, agent='self-reviewer'), 0)
-    open(mk, 'a', encoding='utf-8').write('- 하지 말 것 → 대신 할 것 (2026-11-07, 시험)\n')
-    expect('H6 실수 목록 사본 없음', h6(rel, agent='self-reviewer'), 2, '_SUBAGENT_MISTAKES.md')
-    put('subagent_in/2026-10-27_x/_SUBAGENT_MISTAKES.md')
-    expect('H6 실수 목록 사본 있음', h6(rel, agent='self-reviewer'), 0)
-    open(os.path.join(proj6, '.claude', 'mistakes', 'direction-reviewer.md'), 'w', encoding='utf-8').write('- 항목 (2026-11-07, 시험)\n')
     os.makedirs(os.path.join(proj6, 'subagent_in', '2026-11-07_d'))
-    expect('H6 direction 실수 사본 없음 (지침은 안 봄)', h6('폴더: subagent_in/2026-11-07_d/', agent='direction-reviewer'), 2, '_SUBAGENT_MISTAKES.md')
+    expect('H6 direction은 지침을 안 봄', h6('폴더: subagent_in/2026-11-07_d/', agent='direction-reviewer'), 0)
     expect('H6 direction 폴더 언급 없음은 통과', h6('요청 원문과 계획서', agent='direction-reviewer'), 0)
     # web-searcher 위임 메시지: 비밀 · 사용자 폴더 경로
     expect('H6 web-searcher 사용자 폴더 경로', h6('C:\\Users\\kim\\AppData\\x 크래시 원인 검색', agent='web-searcher'), 2, '사용자 폴더 경로')
@@ -1149,9 +1137,9 @@ try:
 
     expect('H10 형식 맞음은 조용', h10('self-reviewer', GOOD), 0)
     expect_true('H11 알릴 것 없으면 조용', h11() == (0, ''), str(h11()))
-    expect('H10 요약만 (## 읽은 파일 없음)', h10('perf-reviewer', '## 지적\n- C1 x'), 0)
+    expect('H10 요약만 (## 읽은 파일 없음)', h10('security-reviewer', '## 지적\n- C1 x'), 0)
     code, out = h11()
-    expect_true('H11 형식 위반을 턴 끝에 알림', code == 0 and '"decision": "block"' in out and 'perf-reviewer' in out, out)
+    expect_true('H11 형식 위반을 턴 끝에 알림', code == 0 and '"decision": "block"' in out and 'security-reviewer' in out, out)
     expect_true('H11 같은 위반은 한 번만 (쌓인 것 비움)', h11() == (0, ''), str(h11()))
     expect('H10 폴더 밖 읽기', h10('direction-reviewer', GOOD.replace('subagent_in/r/a.cs', 'F:/AI/x.cs')), 0)
     expect('H10 evidence 요약 절 없음', h10('evidence-collector', '| R1 | 있음 |\n\n## 읽은 파일\n- subagent_in/r/a.cs:1\n'), 0)
@@ -1237,9 +1225,9 @@ try:
     expect_true('H11 기록 없는 transcript는 조용', h11('s5', transcript=os.path.join(proj11, 'none.jsonl')) == (0, ''), '')
     with open(tr, 'ab') as f:
         f.write(bytes([0xFF, 0xFE]) + b'\n')  # 깨진 바이트 줄이 있어도 앞 계산 · H10 pending을 잃지 않는다
-    h10('perf-reviewer', '요약만', 's6')
+    h10('security-reviewer', '요약만', 's6')
     code, out = h11('s6', transcript=tr)
-    expect_true('H11 깨진 기록 줄이 있어도 pending 알림', code == 0 and 'perf-reviewer' in out and A in out, out)
+    expect_true('H11 깨진 기록 줄이 있어도 pending 알림', code == 0 and 'security-reviewer' in out and A in out, out)
 
     # H10: HB_Chat(Agent SDK)은 보고를 SubagentHandback 도구로 넘긴다 — last_assistant_message가 빔
     def agent_tr(message: str) -> str:
@@ -1306,10 +1294,6 @@ try:
     expect_true('H12 주석 안 예시 줄은 항목 아님 (Write)', written(mist, 'Write', {'content': HEAD12 + good + '\n'}, HEAD12 + good + '\n') == (0, ''), '')
     code, out = written(mist, 'Edit', {'old_string': 'a', 'new_string': '- 날짜 없는 실수 → 고침'}, HEAD12 + '- 날짜 없는 실수 → 고침\n')
     expect_true('H12 실수 서식 틀림', code == 0 and '실수 목록' in out, out)
-    sub_m = os.path.join(proj12, '.claude', 'mistakes', 'self-reviewer.md')
-    body = '# x\n\n<!--\n서식\n-->\n- 화살표 없음 (2026-11-20, x)\n'
-    code, out = written(sub_m, 'Write', {'content': body}, body)
-    expect_true('H12 서브에이전트 실수 서식 틀림', code == 0 and '실수 목록' in out, out)
     expect_true('H12 다른 md는 조용', h12('Write', {'file_path': os.path.join(proj12, 'README.md'), 'content': '- 아무 줄'}) == (0, ''), '')
 
     agents12 = os.path.join(proj12, '.claude', 'agents')
@@ -1320,7 +1304,7 @@ try:
     expect_true('H13 tools 없는 정의 → 경고', code == 0 and '[H13 경고]' in out, out)
     open(bad_agent, 'w', encoding='utf-8').write('---\nname: x-reviewer\ndescription: x\ntools: Read, Grep, Glob\nmodel: sonnet\n---\n본문\n')
     expect_true('H13 맞는 정의는 조용', h12('Edit', {'file_path': bad_agent, 'old_string': 'a', 'new_string': 'b'}) == (0, ''), '')
-    expect_true('H12 · H13 경고 기록', warned('plan-sections') == 1 and warned('worklog-link') == 1 and warned('mistake-format') == 2
+    expect_true('H12 · H13 경고 기록', warned('plan-sections') == 1 and warned('worklog-link') == 1 and warned('mistake-format') == 1
                 and warned('agents-check') == 1, '')
     expect_true('경고 훅 깨진 입력은 조용히 통과', all(subprocess.run([sys.executable, '-I', os.path.join(HERE, s)], input=b'{', capture_output=True, env=env12).returncode == 0
                                          for s in ('record_check.py', 'subagent_result_check.py', 'stop_check.py', 'commit_gate.py')), '')
@@ -1544,17 +1528,19 @@ try:
     pid_file = os.path.join(STATE, 'pid')
     stay = f"import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)']); open({pid_file!r}, 'w').write(str(p.pid)); "
     began = time.time()
-    good, detail = commit_gate.run_suite([[sys.executable, '-c', stay]], STATE)
-    expect_true('H14 손자가 남아도 시험이 끝나면 끝', good and time.time() - began < 10, f'{time.time() - began:.1f}초 {detail}')
+    state, detail = commit_gate.run_suite([[sys.executable, '-c', stay]], STATE)
+    expect_true('H14 손자가 남아도 시험이 끝나면 끝', state == 'passed' and time.time() - began < 10, f'{time.time() - began:.1f}초 {detail}')
     try:
         os.kill(int(open(pid_file).read()), signal.SIGTERM)  # 두면 STATE를 현재 폴더로 쥐고 있어 끝날 때 지우지 못한다
     except OSError:
         pass  # 느린 PC에서는 이미 끝났을 수 있다
     commit_gate.SUITE_TIMEOUT, limit, began = 2, commit_gate.SUITE_TIMEOUT, time.time()
-    good, detail = commit_gate.run_suite([[sys.executable, '-c', stay + 'time.sleep(20)']], STATE)
+    printed = "print('[xUnit.net 00:00:01.93]     A.B.C(x: 1) [FAIL]\\n  Failed A.B.C(x: 1)\\nFAIL H1 name', flush=True); "
+    state, detail = commit_gate.run_suite([[sys.executable, '-c', stay + printed + 'time.sleep(20)']], STATE)
     commit_gate.SUITE_TIMEOUT = limit
-    expect_true('H14 제한 시간을 넘으면 손자까지 끝냄', not good and '2초 넘음' in detail and time.time() - began < 10 and until(lambda: not alive(open(pid_file).read()), 5),
+    expect_true('H14 제한 시간을 넘으면 손자까지 끝냄', state == 'timeout' and time.time() - began < 10 and until(lambda: not alive(open(pid_file).read()), 5),
                 f'{time.time() - began:.1f}초 {detail}')
+    expect_true('H14 시간 초과면 그때까지 찍힌 실패의 이름', detail.endswith(': 2초 안에 못 끝남. 그때까지 찍힌 실패 2개: A.B.C(x: 1), H1 name'), detail)
 
     # 앱 · PC가 꺼져 시험이 끊김
     suites = commit_gate.load(c)['suites']
@@ -1567,6 +1553,21 @@ try:
     c = commit14('docs/a.md', b'3\n')
     code, out = ended(gate14('g3'))
     expect_true('H14 다음 커밋이 끊긴 시험을 이어받음', code == 2 and "FAIL value=b'good'" in out and list(commit_gate.load(c)['suites']) == ['app'], out)
+
+    # 시간 초과는 실패와 다르게 알리고, push는 똑같이 멈춘다
+    late = commit14('app/other.txt', b'late\n')
+    commit_gate.save({'commit': late, 'top': repo14, 'session': '', 'state': 'waiting', 'suites': {
+        'app': {'state': 'waiting', 'key': 'late', 'run': [[sys.executable, '-c', 'import time; time.sleep(20)']], 'detail': ''}}})
+    commit_gate.SUITE_TIMEOUT = 1
+    commit_gate.run(late)
+    commit_gate.SUITE_TIMEOUT = limit
+    out = commit_gate.report(commit_gate.load(late))
+    expect_true('H14 시간 초과는 실패와 다른 글', state14(late) == 'failed' and out.startswith('[H14 커밋 시험 시간 초과 commit-gate:' + late[:10])
+                and '1초 안에 못 끝남. 그때까지 찍힌 실패 0개 — PC가 바빴거나' in out and '고친 뒤' not in out, out)
+    expect('H14 push: 시간 초과면 멈춤', push14(), 2, 'app (' + late[:10] + '): 시간 초과 — ')
+    both = commit_gate.load(late)
+    both['suites']['other'] = {'state': 'failed', 'detail': 'FAIL x'}
+    expect_true('H14 실패와 시간 초과가 함께면 실패로', commit_gate.report(both).startswith('[H14 커밋 시험 실패 '), commit_gate.report(both))
 
     # 오래된 결과 치우기: 다른 프로세스가 쥔 파일은 넘기고 나머지는 지운다
     held = sorted((os.path.join(commit_gate.results_dir(), n) for n in os.listdir(commit_gate.results_dir()) if len(n) == 45), key=os.path.getmtime)

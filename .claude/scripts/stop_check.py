@@ -3,7 +3,7 @@
 알리는 것:
 - (a) 프로젝트 루트 subagent_in/ · review_tmp/에 이 세션이 시작된 뒤 생기거나 바뀐 것 가운데 이 세션의 도구 호출에 이름이 나온 것 —
   백그라운드 작업(background_tasks)이 없을 때만 (도는 동안은 쓰는 중일 수 있다). 다른 세션이 쓰는 것 · 오래 둔 실측 폴더는 알리지 않는다.
-  CLAUDE.md "diff는 파일로 … 리뷰가 끝나면 지운다" · /self-review 서브에이전트 입력 정리.
+  mode.md "diff는 파일로 … 리뷰가 끝나면 지운다" · subagent-rules.md "입력".
 - (b) SubagentStop 훅(H10)이 쌓아 둔 서브에이전트 결과 형식 위반.
 - (c) 이 세션의 run_mode 실행 중 결과에 지적 ID(1-F2) · 자료 요청 ID(1-N1)가 있는데 판정(성공한 record_verdicts · verdicts.jsonl)이 없는 runId.
   결과는 바로 온 것 · 큰 결과 미리보기 · 백그라운드 알림(task-notification)을 모두 본다 (서버 ClaudeTranscripts와 같은 규칙).
@@ -217,7 +217,7 @@ def alerts(data: dict) -> list[tuple[str, str]]:
     if not data.get('background_tasks') and (since := session_start(transcript)) is not None:
         if left := leftovers(root, since, transcript):
             out.append(('leftover', '이 세션에서 만든 리뷰 · 서브에이전트 임시 파일이 남았다: ' + '; '.join(left)
-                        + ' — 리뷰가 끝났으면 지운다 (CLAUDE.md "diff는 파일로" · /self-review 입력 정리). 아직 쓰는 중이면 그대로 둔다.'))
+                        + ' — 리뷰가 끝났으면 지운다 (mode.md "diff는 파일로" · subagent-rules.md "입력"). 아직 쓰는 중이면 그대로 둔다.'))
     if runs := unjudged(transcript):
         out.append(('unjudged-run', '지적 · 자료 요청이 있는데 판정을 남기지 않은 실행: ' + ', '.join(runs)
                     + ' — 결과 종합 뒤 record_verdicts로 남긴다 (/mode "결과 종합" 5 · 6). 아직 종합 전이면 그대로 둔다.'))

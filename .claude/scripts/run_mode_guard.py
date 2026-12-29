@@ -7,9 +7,9 @@
   docs/plans/는 프로젝트 루트에서 깊이 4까지만 찾는다 (느려지지 않게). 루트가 git 워크트리면 원래 저장소의 같은 폴더도 본다
   (docs/가 git 밖이라 워크트리에는 계획서가 없다).
 - H4: reason이 [ownReview:<서브에이전트>]로 시작하면 ownReview는 그 서브에이전트 결과 원문이어야 한다
-  (/cross-review 3단계 · mode-steps.md "성능 리뷰"). 서브에이전트는 self-reviewer · perf-reviewer · security-reviewer, 둘 이상은
+  (/cross-review 3단계 · mode-steps.md "성능 리뷰"). 서브에이전트는 self-reviewer · security-reviewer, 둘 이상은
   '+'로 잇고(예: [ownReview:self-reviewer+security-reviewer]) 결과도 이어 붙인다 — '## 지적' 절이 서브에이전트 수만큼 있어야 한다.
-  모르는 이름 · 겹친 이름 · 성능 리뷰어 태그인데 kind=perf가 아니면 막는다. '## 지적'·'## 읽은 파일' 절이 있고, 읽은 파일 줄이 모두 subagent_in/ 안이어야 통과.
+  모르는 이름 · 겹친 이름 · sub_main:perf 태그인데 kind=perf가 아니면 막는다. '## 지적'·'## 읽은 파일' 절이 있고, 읽은 파일 줄이 모두 subagent_in/ 안이어야 통과.
   2026-10-19: 첫 호출이 거절된 뒤 재호출 때 원문 대신 요약을 넣은 적이 있다.
   '## 읽은 파일' 절이 여러 개면 모두 검사한다. '## 비고' 등 다른 절은 경로 검사를 하지 않는다 — 설명 줄은 '## 비고'에 쓰고
   '## 읽은 파일'의 설명 줄은 계속 막는다 (느슨하게 만들지 않는다는 사용자 결정).
@@ -48,7 +48,7 @@ MERGED = {'review_high': ('review_main', 'code'), 'perf_main': ('review_main', '
           'sub_direction': ('sub_main', 'direction')}
 DEFAULT_KIND = {'review_main': 'code', 'sub_main': 'self'}  # kind를 비웠을 때 (modes.json Steps의 역할)
 # ownReview를 쓸 수 있는 검토형 서브에이전트. 둘 이상이면 '+'로 잇고, 결과 원문도 이어 붙인다.
-REVIEWERS = {'self-reviewer', 'perf-reviewer', 'security-reviewer'}
+REVIEWERS = {'self-reviewer', 'security-reviewer'}
 # 같은 자리의 Codex 리뷰 — 모드:종류 (direction은 ownReview에 쓰지 않는다)
 CODEX_REVIEWERS = {'sub_main:self', 'sub_main:perf', 'sub_main:security'}
 # 접두어 · 이름 모두 대소문자를 무시한다 — [ownreview:…]로 쓰면 검사를 건너뛰던 빈틈 (/self-review fffbc4440a C5)
@@ -240,7 +240,7 @@ def check(data: dict, today: datetime.date | None = None) -> None:
             deny(f"reason 태그 '{tag.group(0)}'에 서브에이전트와 Codex 리뷰(sub_main)가 섞였다: 한쪽으로만 쓴다 "
                  "(한도 소진으로 서브에이전트로 넘어갔으면 둘 다 서브에이전트로).")
         # kind를 빠뜨리면 외부 리뷰어는 말없이 코드 리뷰를 한다
-        if new_review and any(a in ('perf-reviewer', 'sub_main:perf') for a in agents):
+        if new_review and 'sub_main:perf' in agents:
             deny(f"reason 태그 '{tag.group(0)}'는 성능 리뷰인데 kind가 perf가 아니다: kind에 \"perf\"를 넣는다 (mode-steps.md \"성능 리뷰\").")
         problem = self_review_problem(own, codex) or blocks_problem(own, len(agents), codex)
         if problem is not None:
@@ -248,18 +248,18 @@ def check(data: dict, today: datetime.date | None = None) -> None:
             deny(f'ownReview가 {"+".join(agents)} 결과 원문이 아니다: {problem}{keys}. /cross-review 3단계 · mode-steps.md "성능 리뷰": ownReview에는 리뷰어 결과 원문만 넣는다'
                  + (" (Codex 리뷰면 응답 본문 '## 지적'부터 끝까지, runId · '### 단계' 머리 줄과 '[경고]' 줄은 빼고)." if codex else '.'))
     # 태그가 빠지면 검사를 건너뛰던 빈틈 (security-reviewer 7282089076 C10).
-    # 코드 리뷰는 /cross-review로만 부르고 ownReview는 늘 리뷰어 원문이다. 성능 리뷰는 설계안뿐이면 태그 없는 지휘자 의견 (mode-steps.md).
+    # 코드 리뷰는 /cross-review로만 부르고 ownReview는 늘 리뷰어 원문이다. 성능 리뷰는 태그 없는 지휘자 의견이 기본 (mode-steps.md).
     elif code_review and own.strip():
         deny("review_main의 ownReview는 서브에이전트 결과 원문이다 — reason 맨 앞에 [ownReview:self-reviewer](둘이면 "
              "[ownReview:self-reviewer+security-reviewer])를 붙인다 (/cross-review 3단계).")
     elif READ_HEAD.search(own):
         deny("ownReview에 서브에이전트 결과 형식('## 읽은 파일')이 있는데 reason에 [ownReview:<서브에이전트>] 태그가 없다 — "
              '태그를 붙여 훅이 원문을 검사하게 한다 (/cross-review 3단계 · mode-steps.md "성능 리뷰").')
-    # 성능 리뷰는 대상이 설계안뿐이면 태그 없는 지휘자 의견('## 지휘자 의견')을 쓴다. 서브에이전트 결과를 요약해 '## 지적'만 남긴 것은 막는다
+    # 성능 리뷰의 ownReview는 태그 없는 지휘자 의견('## 지휘자 의견')이다. 리뷰어 결과를 요약해 '## 지적'만 남긴 것은 막는다
     # (2026-10-19 사고 유형)
     elif perf and FINDINGS_HEAD.search(own):
-        deny("태그 없는 성능 리뷰 ownReview에 '## 지적' 절이 있다 — perf-reviewer 결과면 원문 그대로 넣고 reason 맨 앞에 [ownReview:perf-reviewer], "
-             "설계안에 대한 지휘자 의견이면 '## 지휘자 의견' 제목으로 쓴다 (mode-steps.md '성능 리뷰').")
+        deny("태그 없는 성능 리뷰 ownReview에 '## 지적' 절이 있다 — 지휘자 의견이면 '## 지휘자 의견' 제목으로 쓰고, "
+             "Codex 리뷰 결과면 원문 그대로 넣고 reason 맨 앞에 [ownReview:sub_main:perf]를 붙인다 (mode-steps.md '성능 리뷰').")
 
     root = os.environ.get('CLAUDE_PROJECT_DIR') or data.get('cwd') or os.getcwd()
     text = by_key.get('input') or ''
@@ -269,13 +269,13 @@ def check(data: dict, today: datetime.date | None = None) -> None:
     origin = []
     if defects:
         if DIFF_BODY.search(text):
-            deny('input에 diff 본문이 있다 — CLAUDE.md "diff는 파일로": python -I .claude/scripts/review_prep.py <주제>로 만들고 그 출력의 항목을 context 맨 앞에 넣는다.')
+            deny('input에 diff 본문이 있다 — mode.md "diff는 파일로": python -I .claude/scripts/review_prep.py <주제>로 만들고 그 출력의 항목을 context 맨 앞에 넣는다.')
         ctx = by_key.get('context') or []
         if isinstance(ctx, str):
             ctx = json.loads(ctx)
         paths = [str(c.get('path') or '') for c in ctx if isinstance(c, dict)]
         if any(p.lower().endswith('.diff') for p in paths) and not paths[0].lower().endswith('.diff'):
-            deny('context에 .diff 파일이 있는데 첫 항목이 아니다 — diff 파일을 context 첫 항목으로 둔다 (CLAUDE.md "diff는 파일로").')
+            deny('context에 .diff 파일이 있는데 첫 항목이 아니다 — diff 파일을 context 첫 항목으로 둔다 (mode.md "diff는 파일로").')
         origin = [p for p in paths if ORIGIN_PATH.search(p.replace('\\', '/'))]
 
     if new_review:
@@ -295,7 +295,7 @@ def check(data: dict, today: datetime.date | None = None) -> None:
     if origin:
         try:  # 경고만 한다 — 알리다 실패해도(UTF-8로 못 쓰는 경로 등) 막지 않는다
             warn('H3', 'review-origin-context', f"결함 리뷰 {mode}({kind})의 context에 요청 · 계획서 · 작업 로그가 있다: {', '.join(origin[:3])} — "
-                 'CLAUDE.md "input — 독립성": 결함 리뷰에는 요청 · 계획서 원문을 넣지 않는다 (원문 자료는 방향 리뷰에만). '
+                 'mode.md "독립성": 결함 리뷰에는 요청 · 계획서 원문을 넣지 않는다 (원문 자료는 방향 리뷰에만). '
                  '꼭 함께 줘야 하면 input 첫 줄에 "코드 결함 찾기가 먼저, 원문은 결함인가 의도인가를 가를 때만 참고"를 쓴다.', 'PreToolUse')
         except Exception:
             pass

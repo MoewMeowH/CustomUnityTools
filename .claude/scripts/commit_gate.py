@@ -8,7 +8,7 @@
 - 시험은 중간 프로세스를 거쳐 떼어 놓은 실행기(--run)가 돌린다: 방이 닫히며 Claude가 트리째 끝나도 끝까지 돈다 (실측 2026-12-24 claude 2.1.355).
   이 PC에서 한 번에 하나만 돈다. 기다리는 사이 같은 작업 폴더에서 커밋이 이어지면 앞 커밋은 건너뛰고 그 스위트를 뒤 커밋이 이어받는다.
 - 같은 내용은 다시 돌리지 않는다: 커밋의 트리 id + 스위트 설정이 같고 지난번에 통과했으면 건너뛴다.
-- 결과: 상태 폴더 commit_gate/<커밋>.json. 실패는 세 길로 알린다.
+- 결과: 상태 폴더 commit_gate/<커밋>.json. 명령 하나가 SUITE_TIMEOUT을 넘기면 끝내고 실패로 치되 '시간 초과'로 알린다. 실패는 세 길로 알린다.
   - 이 훅이 기다렸다가 exit 2 — asyncRewake라 답이 끝난 뒤에도 Claude가 새 턴을 시작한다.
   - 방이 먼저 닫혔거나 시험이 끊겼으면 다음 턴 끝에 Stop 훅(stop_check)이 undelivered로 알린다.
   - git push 때 push_guard가 push_problem으로 한 번 멈춘다. 이 훅이 못 본 커밋(병합 · 다른 곳에서 한 커밋)도 여기서 드러난다.
@@ -167,25 +167,28 @@ def snapshot(top: str, commit: str, work: str) -> str:
     return snap
 
 
-def run_suite(commands: list[list[str]], root: str) -> tuple[bool, str]:
-    """(통과, 실패면 마지막 줄들). 출력은 파일로 받는다 — 파이프면 시험이 남긴 프로세스(빌드 서버 등)가 놓을 때까지 끝나지 않는다."""
+def run_suite(commands: list[list[str]], root: str) -> tuple[str, str]:
+    """('passed' · 'failed' · 'timeout', 통과가 아니면 알릴 줄들). 출력은 파일로 받는다 — 파이프면 시험이 남긴 프로세스(빌드 서버 등)가 놓을 때까지 끝나지 않는다."""
     for cmd in commands:
         with tempfile.TemporaryFile() as out:
             try:
                 p = subprocess.Popen(cmd, cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=os.name != 'nt')
             except OSError as ex:
-                return False, f"{' '.join(cmd)}: 실행 못 함 ({ex})"
+                return 'failed', f"{' '.join(cmd)}: 실행 못 함 ({ex})"
             try:
                 code = p.wait(SUITE_TIMEOUT)
             except subprocess.TimeoutExpired:
                 kill_tree(p)
-                return False, f"{' '.join(cmd)}: {SUITE_TIMEOUT}초 넘음"
+                code = None
             if code != 0:
                 out.seek(0)
                 lines = [l for l in out.read().decode('utf-8', 'replace').splitlines() if l.strip()]
+                if code is None:
+                    names = [re.sub(r'^(\[xUnit\S* [^\]]*\]\s*|FAIL )|\s*\[FAIL\].*$', '', l) for l in lines if re.search(r'^FAIL |\[FAIL\]', l)]
+                    return 'timeout', f"{' '.join(cmd)}: {SUITE_TIMEOUT}초 안에 못 끝남. 그때까지 찍힌 실패 {len(names)}개{': ' if names else ''}{', '.join(names[-TAIL_LINES:])}"
                 pick = [l for l in lines if re.search(r'FAIL|실패|error|Error|오류|Assert', l)] or lines
-                return False, f"{' '.join(cmd)} → exit {code}\n" + '\n'.join(pick[-TAIL_LINES:])
-    return True, ''
+                return 'failed', f"{' '.join(cmd)} → exit {code}\n" + '\n'.join(pick[-TAIL_LINES:])
+    return 'passed', ''
 
 
 def kill_tree(p: subprocess.Popen) -> None:
@@ -277,8 +280,7 @@ def run(commit: str) -> None:
             for suite in result['suites'].values():
                 if suite['state'] != 'waiting':
                     continue
-                good, suite['detail'] = run_suite(suite['run'], snap)
-                suite['state'] = 'passed' if good else 'failed'
+                suite['state'], suite['detail'] = run_suite(suite['run'], snap)
                 save(result)
         except Exception as ex:
             for suite in result['suites'].values():
@@ -287,7 +289,7 @@ def run(commit: str) -> None:
         finally:
             shutil.rmtree(work, ignore_errors=True)
         result['seconds'] = round(time.time() - began)
-        result['state'] = 'failed' if any(s['state'] == 'failed' for s in result['suites'].values()) else 'passed'
+        result['state'] = 'failed' if any(s['state'] != 'passed' for s in result['suites'].values()) else 'passed'
         write_json(passed_path(), (load_passed() + [s['key'] for s in result['suites'].values() if s['state'] == 'passed'])[-KEEP_PASSED:])
         save(result)
         if result['state'] == 'failed':
@@ -300,11 +302,13 @@ def mark(commit: str) -> str:
 
 
 def report(result: dict) -> str:
-    bad = [f"{n}: {s['detail']}" for n, s in result['suites'].items() if s['state'] == 'failed']
+    bad = [f"{n}: {s['detail']}" for n, s in result['suites'].items() if s['state'] != 'passed']
     good = [n for n, s in result['suites'].items() if s['state'] == 'passed']
-    return (f"[H14 커밋 시험 실패 {mark(result['commit'])}] {result.get('seconds', 0)}초 — " + ' / '.join(bad)
+    late = all(s['state'] in ('passed', 'timeout') for s in result['suites'].values())
+    return (f"[H14 커밋 시험 {'시간 초과' if late else '실패'} {mark(result['commit'])}] {result.get('seconds', 0)}초 — " + ' / '.join(bad)
             + (f" · 통과: {', '.join(good)}" if good else '')
-            + ' — 고친 뒤 새로 커밋한다. 이 커밋과 무관한 실패면 사용자에게 알린다.')
+            + (' — PC가 바빴거나 멈춘 시험이 있다. 한가할 때 같은 명령을 직접 돌려 본다.' if late
+               else ' — 고친 뒤 새로 커밋한다. 이 커밋과 무관한 실패면 사용자에게 알린다.'))
 
 
 def turn_path(session: str) -> str:
@@ -448,10 +452,10 @@ def push_problem(top: str, rng: list[str], session: str) -> str | None:
     if key in asked:
         return None
     write_json(path, (asked + [key])[-KEEP_RESULTS:])
-    label = {'failed': '실패', 'waiting': '아직 도는 중', 'cut': '끝나지 못함', 'none': '시험 기록 없음'}
-    lines = [f'{n} ({c[:10]}): {label[s]}' + (f' — {d}' if s == 'failed' else '') for n, (c, s, d) in bad.items()]
+    label = {'failed': '실패', 'timeout': '시간 초과', 'waiting': '아직 도는 중', 'cut': '끝나지 못함', 'none': '시험 기록 없음'}
+    lines = [f'{n} ({c[:10]}): {label[s]}' + (f' — {d}' if s in ('failed', 'timeout') else '') for n, (c, s, d) in bad.items()]
     return ('올릴 커밋의 시험이 통과로 끝나지 않았다: ' + ' / '.join(lines)
-            + ' — 도는 중이면 끝난 뒤 다시 부른다. 기록 없음(병합 · 다른 곳에서 한 커밋)이면 그 스위트를 직접 돌려 보고 다시 부른다. 실패 · 끝나지 못함이면 고치거나, 사용자에게 알리고 그래도 올리라는 답을 받은 뒤 같은 명령을 다시 부른다 (다시 부르면 지나간다).')
+            + ' — 도는 중이면 끝난 뒤 다시 부른다. 기록 없음(병합 · 다른 곳에서 한 커밋)이면 그 스위트를 직접 돌려 보고 다시 부른다. 실패 · 시간 초과 · 끝나지 못함이면 고치거나, 사용자에게 알리고 그래도 올리라는 답을 받은 뒤 같은 명령을 다시 부른다 (다시 부르면 지나간다).')
 
 
 def main() -> int:

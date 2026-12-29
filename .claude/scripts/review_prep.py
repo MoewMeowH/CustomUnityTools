@@ -12,7 +12,6 @@
   - --path · --copy가 작업 트리에도 diff에도 없는 이름이면(오타 · 대소문자) 실패한다.
 - --sub면 subagent_in/<날짜>_<주제>/ 에
   - diff, REVIEW_GUIDELINES.md (대상 저장소 것, 없으면 지금 프로젝트 것. evidence-collector만 부르면 안 넣는다)
-  - _SUBAGENT_MISTAKES.md (.claude/mistakes/<이름>.md에 항목이 있을 때. 둘이면 '## <이름>'으로 이어 붙인다)
   - repo/ — 저장소 사본 (subagent_copy_tracked.py와 같은 규칙). 범위는 --root 전체이고, --copy를 주면 그 폴더들과 --path만이다
     (--path만으로 좁히지 않는다 — 리뷰어가 diff 밖의 호출부 · 정의를 찾아야 한다). 빠진 것 가운데 지시 · 규칙 파일은 target/에 이름을 바꿔 둔다.
   - direction-reviewer는 코드를 받지 않으므로 여기서 다루지 않는다 (subagent_copy.py).
@@ -35,7 +34,7 @@ import subagent_copy as flat  # noqa: E402
 import subagent_copy_tracked as tracked  # noqa: E402
 from temp_tree import remove_tree  # noqa: E402
 
-SUBS = ('self-reviewer', 'perf-reviewer', 'security-reviewer', 'evidence-collector')
+SUBS = ('self-reviewer', 'security-reviewer', 'evidence-collector')
 GUIDE = 'REVIEW_GUIDELINES.md'
 TEMP_DIRS = ('review_tmp', 'subagent_in')
 SPLIT_LINES = 1500  # 이보다 길면 서브에이전트 리뷰를 범위로 나누라고 알린다
@@ -162,21 +161,11 @@ def sub_input(repo: Repo, out: str, subs: list[str], scope: list[str], mode: str
             fail(f'{GUIDE}가 대상 저장소에도 지금 프로젝트에도 없다')
         copy_checked(guide, os.path.join(out, GUIDE))
         lines.append(f'  {GUIDE} ← {guide}')
-    lists = [(s, m) for s in subs if (m := flat.mistakes_file(s))]
-    if len(lists) == 1:
-        copy_checked(lists[0][1], os.path.join(out, '_SUBAGENT_MISTAKES.md'))
-    elif lists:
-        with open(os.path.join(out, '_SUBAGENT_MISTAKES.md'), 'w', encoding='utf-8', newline='\n') as f:
-            for name, path in lists:
-                with open(path, encoding='utf-8') as src:
-                    f.write(f'## {name}\n\n{src.read().strip()}\n\n')
-    if lists:
-        lines.append('  _SUBAGENT_MISTAKES.md ← ' + ' · '.join(name for name, _ in lists))
     try:
         summary, missing = tracked.copy_files(repo.root, os.path.join(out, 'repo'), scope, mode, diff_file)
     except SystemExit as ex:  # 상한 넘음 — diff와 지침은 두고, 대상 파일은 지휘자가 고른다
         return [*lines, f'[주의] repo/ 사본을 못 만들었다: {ex.code}',
-                '  --copy로 폴더를 좁혀 다시 만들거나,', f'  대상 파일(정의 · 호출부 · 설정 · 시험 포함)을 골라 subagent_copy.py --out {out} 로 넣는다 (--agent 없이 — 실수 목록은 이미 넣었다).']
+                '  --copy로 폴더를 좁혀 다시 만들거나,', f'  대상 파일(정의 · 호출부 · 설정 · 시험 포함)을 골라 subagent_copy.py --out {out} 로 넣는다.']
     lines.append('  repo/: ' + summary)
     left, folders = [], set()
     for rel, why in sorted(missing.items()):
@@ -191,7 +180,7 @@ def sub_input(repo: Repo, out: str, subs: list[str], scope: list[str], mode: str
     if left:
         lines += shown('[주의] diff에 있지만 사본에 없는 파일:', left)
     if folders:
-        lines += shown(f'[주의] 이 폴더의 바뀌지 않은 파일은 repo/에 없다 — 호출부 · 시험을 봐야 하면 subagent_copy.py --out {out} <폴더> 로 넣는다 (--agent 없이):', sorted(folders))
+        lines += shown(f'[주의] 이 폴더의 바뀌지 않은 파일은 repo/에 없다 — 호출부 · 시험을 봐야 하면 subagent_copy.py --out {out} <폴더> 로 넣는다:', sorted(folders))
     return lines
 
 
