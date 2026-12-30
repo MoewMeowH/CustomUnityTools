@@ -1542,6 +1542,12 @@ try:
                 f'{time.time() - began:.1f}초 {detail}')
     expect_true('H14 시간 초과면 그때까지 찍힌 실패의 이름', detail.endswith(': 2초 안에 못 끝남. 그때까지 찍힌 실패 2개: A.B.C(x: 1), H1 name'), detail)
 
+    # 떨어진 시험의 오류 글은 정해 둔 낱말이 없어도 남고, 이름에 Error가 든 건너뛴 시험에 밀려나지 않는다
+    printed = ['[xUnit.net 00:00:01.93]     A.B.C(x: 1) [FAIL]', '  Error Message:', '   System.IO.IOException : file in use', '  Stack Trace:', '     at A.B..ctor()',
+               *['[xUnit.net 00:00:02.00]     A.Stop_Errors [SKIP]', '  Skipped A.Stop_Errors [1 ms]'] * 20]
+    state, detail = commit_gate.run_suite([[sys.executable, '-c', f'print({chr(10).join(printed)!r}); raise SystemExit(1)']], STATE)
+    expect_true('H14 떨어진 시험의 오류 글과 자리', state == 'failed' and detail.split('\n')[1:] == printed[:5], detail)
+
     # 앱 · PC가 꺼져 시험이 끊김
     suites = commit_gate.load(c)['suites']
     suites['app']['state'] = 'waiting'

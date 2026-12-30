@@ -46,7 +46,7 @@ WAITER_SECONDS = 5      # --wait가 1초마다 새로 찍는 표시가 이보다
 NO_RECORD_SECONDS = 10  # --wait: 훅이 결과 파일을 만들 때까지 봐주는 시간
 KEEP_RESULTS = 200
 KEEP_PASSED = 200
-TAIL_LINES = 12
+TAIL_LINES = 20
 DETACH = 0x00000200 | 0x08000000 if os.name == 'nt' else 0  # CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
 
 
@@ -186,7 +186,11 @@ def run_suite(commands: list[list[str]], root: str) -> tuple[str, str]:
                 if code is None:
                     names = [re.sub(r'^(\[xUnit\S* [^\]]*\]\s*|FAIL )|\s*\[FAIL\].*$', '', l) for l in lines if re.search(r'^FAIL |\[FAIL\]', l)]
                     return 'timeout', f"{' '.join(cmd)}: {SUITE_TIMEOUT}초 안에 못 끝남. 그때까지 찍힌 실패 {len(names)}개{': ' if names else ''}{', '.join(names[-TAIL_LINES:])}"
-                pick = [l for l in lines if re.search(r'FAIL|실패|error|Error|오류|Assert', l)] or lines
+                lines = [l for l in lines if not re.search(r'\[SKIP\]|^  (건너뜀|Skipped) ', l)]  # 이름에 Error가 든 건너뛴 시험이 실패를 밀어내지 않게
+                hits = {i for i, l in enumerate(lines) if re.search(r'FAIL|실패|error|Error|오류|Assert', l)}
+                # 오류 글과 자리에는 위 낱말이 없을 수 있다 (System.IO.IOException : …)
+                hits |= {j for i in hits if re.match(r'\s*(오류 메시지|Error Message):', lines[i]) for j in range(i + 1, min(i + 5, len(lines)))}
+                pick = [lines[i] for i in sorted(hits)] or lines
                 return 'failed', f"{' '.join(cmd)} → exit {code}\n" + '\n'.join(pick[-TAIL_LINES:])
     return 'passed', ''
 

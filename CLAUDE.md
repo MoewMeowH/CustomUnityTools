@@ -6,7 +6,7 @@
 ## 외부 에이전트 · 서브에이전트
 
 너는 지휘자다. 외부 에이전트(GPT · Gemini)는 `run_mode`(hb-orchestration MCP)로만 부른다. 이 절에서 이름만 쓴 `.md`는 `.claude/commands/` 안에 있다.
-* **부르기 전에 읽는다**: `run_mode`는 `mode.md`, 서브에이전트는 `subagent-rules.md`, HB_Chat 하위 방(`room_open`의 sub=true)은 `lead.md`. 하위 방은 사용자가 나누자고 했거나 네 제안을 고른 때만 연다.
+* **부르기 전에 읽는다**: `run_mode`는 `mode.md`, 서브에이전트는 `subagent-rules.md`, HB_Chat 하위 방(`room_open`의 sub=true)은 `lead.md`. 하위 방은 사용자가 나누자고 했거나 네 제안을 고른 때만 연다 (방 규칙에 '프로젝트'를 켠 총괄 방이라고 있으면 묻지 않고 그 방 규칙대로 나눈다).
 * **기본은 부르지 않는다** — 사소한 변경 · 단순 질문 · 순차 작업은 직접 한다. 서브에이전트는 병렬로 돌릴 수 있거나 맥락을 떼어 둬야 할 때만 부른다.
 * 리뷰: 50줄 이상 변경, 스레딩/비동기/메모리 관련 변경, 사용자가 교차 리뷰를 요청했을 때 — **자동으로 부르지 않고 사용자에게 묻는다**. 선택지 · 추천은 `self-review.md`의 "리뷰 고르기"를 읽고 보인다.
 * `/self-review` · `/cross-review` · `/preflight`는 사용자가 고르면 명령 파일을 Read 해서 따른다 (`Skill` 도구로는 거절된다). 사용자가 명령을 직접 입력했으면 묻지 않는다.
